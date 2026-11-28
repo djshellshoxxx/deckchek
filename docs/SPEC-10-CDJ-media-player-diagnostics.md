@@ -2,35 +2,28 @@
 
 Status: proposed player workflow; not implemented as a production diagnostic or a release commitment.
 
-Implementation note, 20 November 2026: the isolated CDJ-04 calculation,
-provisional evidence/JSON contract and single-pair capture-owning API have
-independent source reviews and focused tests. The
-[current acquisition continuation](engineering/CDJ04_ACQUISITION_CONTINUATION_2026-11-20.md)
-records owned capture lifecycle, native observations distinct from defaults,
-immutable metadata and separately ephemeral audio. A successor now wires that
-API into the app's Player capture screen behind the default-off
-`features.playerCapture` opt-in. This capture-only preview completed initial and
-fresh source/JavaScript acceptance and is published in draft #74 for its own
-hosted UI/native/platform gates; it is not a released or qualified diagnostic.
-It records one input pair for 1–30 seconds, separates requested/operator fields
-from native observations, cancels on leaving the screen, and offers a local
-metadata-only JSON export. Leaving clears captured result metadata; operator
-form values may remain for another capture, and no secure-memory-erasure claim
-is made. No waveform samples are saved by this UI.
+### Player capture implementation
 
-An isolated successor now adds optional local reference-file hashing, up to
-32 MiB, with a selected-file metadata descriptor in JSON. All six reference/PDF reviews
-completed, but the full-suite gate is held for recurring existing audio
-assertion failures; focused passes do not qualify the combined successor. The hash
-identifies the selected file's bytes only. Audio content and what the player
-actually played remain unverified. The selection is cleared on leaving, with
-no stored reference bytes or automatic upload. This is separate from draft #74.
+The default-off Player capture screen records one input pair for 1–30 seconds.
+It separates operator settings from native observations and can export those
+details as JSON. An optional local reference file (up to 32 MiB) supplies a
+filename, length and SHA-256 digest. The digest identifies the selected bytes.
+Verifying which track the player actually played requires separate evidence.
 
-Retained reference/raw bytes, pitch-measurement integration, persistence/report
-wiring, scientific characterization and physical validation remain unfinished.
-Records remain unverified and ineligible for reports. The proposed flag is not
-a new roadmap milestone or release commitment. The complete workflow and
-acceptance gates below remain open.
+Select **Keep captured audio for local export** before starting a capture, then
+choose **Export capture audio** to download its ZIP. The archive contains the
+normalized left and right samples, interleaved as little-endian Float32, capture
+metadata, a format guide and SHA-256 checksums. The limit is 18 MiB of samples.
+If packaging fails, the metadata JSON remains available. Each capture requires a
+fresh retention choice. Clearing the result, changing the reference, starting a
+new capture or leaving the screen discards the previous in-memory result.
+Reference-file contents stay out of both exports.
+
+The [acquisition description](engineering/CDJ04_ACQUISITION_CONTINUATION_2026-11-20.md)
+documents capture ownership and observation quality. Results remain provisional.
+Pitch measurement, History, diagnostic reports and physical qualification are
+still open.
+
 Date: 2026-10-06
 Related: SPEC-02 (DVS), SPEC-04 (database), SPEC-06 (reports), SPEC-08 (validation), SPEC-09 (roadmap).
 
