@@ -62,7 +62,7 @@ fn hours_since_completion(
     let completed: Option<f64> = conn
         .query_row("SELECT julianday(?1)", [completed], |r| r.get(0))
         .map_err(err)?;
-    let usage = confirmed_usage(conn, Some(asset))?;
+    let usage = confirmed_usage(conn, Some(asset)).map_err(err)?;
     Ok(since_completion(
         usage.get(asset).map_or(&[][..], Vec::as_slice),
         completed,
@@ -71,24 +71,23 @@ fn hours_since_completion(
 
 type ConfirmedUsageByAsset = HashMap<String, Vec<(f64, Option<f64>)>>;
 
+const CONFIRMED_USAGE_SQL: &str = "SELECT asset_id,hours,julianday(started_at) FROM asset_usage WHERE confirmed=1 AND (?1 IS NULL OR asset_id=?1)";
+
 /// Confirmed ledger entries as (hours, julianday(started_at)) per asset, in one pass.
 fn confirmed_usage(
     conn: &Connection,
     asset: Option<&str>,
-) -> Result<ConfirmedUsageByAsset, String> {
-    let mut query = conn.prepare("SELECT asset_id,hours,julianday(started_at) FROM asset_usage WHERE confirmed=1 AND (?1 IS NULL OR asset_id=?1)").map_err(err)?;
+) -> rusqlite::Result<ConfirmedUsageByAsset> {
+    let mut query = conn.prepare(CONFIRMED_USAGE_SQL)?;
     let mut usage = ConfirmedUsageByAsset::new();
-    for row in query
-        .query_map([asset], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, f64>(1)?,
-                r.get::<_, Option<f64>>(2)?,
-            ))
-        })
-        .map_err(err)?
-    {
-        let (asset, hours, started) = row.map_err(err)?;
+    for row in query.query_map([asset], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, f64>(1)?,
+            r.get::<_, Option<f64>>(2)?,
+        ))
+    })? {
+        let (asset, hours, started) = row?;
         usage.entry(asset).or_default().push((hours, started));
     }
     Ok(usage)
@@ -257,80 +256,70 @@ pub fn snapshot(conn: &Connection) -> Result<Value, String> {
     )
 }
 
-const REMINDERS_SQL: &str = "SELECT id,asset_id,product_id,title,basis,interval_value,warn_before,enabled,snoozed_until,created_at FROM maintenance_reminder WHERE (?1 IS NULL OR asset_id=?1) ORDER BY title,id";
-/// Latest completion per reminder in one window pass over the event log (completion events always belong to
-/// the reminder's asset, so the asset filter can use idx_maint_asset_time).
-const LATEST_COMPLETIONS_SQL: &str = "SELECT reminder_id,event_at,hours_at_event,julianday(event_at) FROM (SELECT reminder_id,event_at,hours_at_event,ROW_NUMBER() OVER(PARTITION BY reminder_id ORDER BY julianday(event_at) DESC,id DESC) AS rank FROM maintenance_event WHERE reminder_id IS NOT NULL AND (?1 IS NULL OR asset_id=?1)) WHERE rank=1";
+// Rank completions once and return the winning columns with their reminder.
+// Event and reminder filters are both scoped to the requested asset.
+const REMINDERS_SQL: &str = "WITH completions AS (
+    SELECT reminder_id, event_at, hours_at_event, julianday(event_at) AS event_jd,
+           ROW_NUMBER() OVER(PARTITION BY reminder_id ORDER BY julianday(event_at) DESC,id DESC) AS priority
+    FROM maintenance_event WHERE reminder_id IS NOT NULL AND (?1 IS NULL OR asset_id=?1)
+)
+SELECT r.id,r.asset_id,r.product_id,r.title,r.basis,r.interval_value,r.warn_before,r.enabled,r.snoozed_until,r.created_at,
+       c.event_at,c.hours_at_event,c.event_jd
+FROM maintenance_reminder r LEFT JOIN completions c ON c.reminder_id=r.id AND c.priority=1
+WHERE (?1 IS NULL OR r.asset_id=?1) ORDER BY r.title,r.id";
 
-/// Reminders with their latest completion and tracked hours since it. A fixed number of passes (reminders,
-/// completions, ledger), never a query per reminder, so the overview stays fast as the event log grows.
+/// Read confirmed usage only when completion history exists for this scope.
 pub fn reminders(conn: &Connection, asset: Option<&str>) -> Result<Vec<Value>, String> {
-    let mut completions: HashMap<String, (String, Option<f64>, Option<f64>)> = HashMap::new();
-    {
-        let mut query = conn.prepare(LATEST_COMPLETIONS_SQL).map_err(err)?;
-        for row in query
-            .query_map([asset], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<f64>>(2)?,
-                    r.get::<_, Option<f64>>(3)?,
-                ))
-            })
-            .map_err(err)?
-        {
-            let (reminder, at, hours, julian) = row.map_err(err)?;
-            completions.insert(reminder, (at, hours, julian));
-        }
-    }
-    let usage = if completions.is_empty() {
-        HashMap::new()
-    } else {
-        confirmed_usage(conn, asset)?
-    };
+    let mut usage = None;
     let mut query = conn.prepare(REMINDERS_SQL).map_err(err)?;
-    let mut rows = query
+    let rows = query
         .query_map([asset], |r| {
-            // Row::get already owns text. Move it into the result instead of
-            // asking json! to serialize each String into another allocation.
+            let id: String = r.get(0)?;
+            let asset_id: Option<String> = r.get(1)?;
+            let last_done: Option<String> = r.get(10)?;
+            let hours: Option<f64> = r.get(11)?;
+            let completed: Option<f64> = r.get(12)?;
+            // The open reminder cursor holds the SQLite read snapshot while the
+            // first completed reminder loads the ledger for this scope.
+            let since = if let (Some(asset_id), Some(_)) = (&asset_id, &last_done) {
+                let entries = match &mut usage {
+                    Some(entries) => entries,
+                    None => usage.insert(confirmed_usage(conn, asset)?),
+                };
+                Some(since_completion(
+                    entries.get(asset_id).map_or(&[][..], Vec::as_slice),
+                    completed,
+                ))
+            } else {
+                None
+            };
             let mut row = serde_json::Map::new();
-            row.insert("id".into(), Value::from(r.get::<_, String>(0)?));
-            row.insert(
-                "assetId".into(),
-                Value::from(r.get::<_, Option<String>>(1)?),
-            );
+            row.insert("id".into(), Value::from(id));
+            row.insert("assetId".into(), Value::from(asset_id));
             row.insert(
                 "productId".into(),
                 Value::from(r.get::<_, Option<String>>(2)?),
             );
             row.insert("title".into(), Value::from(r.get::<_, String>(3)?));
             row.insert("basis".into(), Value::from(r.get::<_, String>(4)?));
-            row.insert("intervalValue".into(), json!(r.get::<_, f64>(5)?));
-            row.insert("warnBefore".into(), json!(r.get::<_, f64>(6)?));
-            row.insert("enabled".into(), json!(r.get::<_, bool>(7)?));
+            row.insert("intervalValue".into(), Value::from(r.get::<_, f64>(5)?));
+            row.insert("warnBefore".into(), Value::from(r.get::<_, f64>(6)?));
+            row.insert("enabled".into(), Value::from(r.get::<_, bool>(7)?));
             row.insert(
                 "snoozedUntil".into(),
                 Value::from(r.get::<_, Option<String>>(8)?),
             );
             row.insert("createdAt".into(), Value::from(r.get::<_, String>(9)?));
+            row.insert("lastDoneAt".into(), Value::from(last_done));
+            row.insert("hoursAtLastEvent".into(), Value::from(hours));
+            if let Some(value) = since {
+                row.insert("hoursSinceCompletion".into(), Value::from(value));
+            }
             Ok(Value::Object(row))
         })
         .map_err(err)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(err)?;
-    for row in &mut rows {
-        // Each primary-key reminder occurs once, so its saved timestamp can
-        // move out of the lookup after copying the two optional numeric facts.
-        let latest = row["id"].as_str().and_then(|id| completions.remove(id));
-        let hours = latest.as_ref().and_then(|c| c.1);
-        let completed = latest.as_ref().map(|c| c.2);
-        row["lastDoneAt"] = Value::from(latest.map(|c| c.0));
-        row["hoursAtLastEvent"] = json!(hours);
-        if let (Some(asset), Some(completed)) = (row["assetId"].as_str(), completed) {
-            let entries = usage.get(asset).map_or(&[][..], Vec::as_slice);
-            row["hoursSinceCompletion"] = json!(since_completion(entries, completed));
-        }
-    }
     Ok(rows)
 }
 
@@ -1790,7 +1779,7 @@ mod tests {
     #[test]
     fn regression_reminder_overview_has_no_per_reminder_scans_and_meets_budget() {
         let conn = database();
-        for sql in [REMINDERS_SQL, LATEST_COMPLETIONS_SQL] {
+        for sql in [REMINDERS_SQL, CONFIRMED_USAGE_SQL] {
             let mut q = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
             let plan: Vec<String> = q
                 .query_map([Option::<String>::None], |r| r.get::<_, String>(3))
@@ -1948,6 +1937,30 @@ mod tests {
         assert_eq!(invalid_time[0]["lastDoneAt"], "not-a-time");
         assert!(invalid_time[0]["hoursAtLastEvent"].is_null());
         assert!(invalid_time[0]["hoursSinceCompletion"].is_null());
+    }
+
+    #[test]
+    fn reminder_read_requires_the_ledger_only_after_completion() {
+        let conn = database();
+        conn.execute_batch(
+            "INSERT INTO maintenance_reminder(id,asset_id,title,basis,interval_value,created_at)
+             VALUES('clean','unit','Clean','hours',10,'t');
+             ALTER TABLE asset_usage RENAME TO unavailable_usage;",
+        )
+        .unwrap();
+        let before = reminders(&conn, Some("unit")).unwrap();
+        assert!(!before[0]
+            .as_object()
+            .unwrap()
+            .contains_key("hoursSinceCompletion"));
+        conn.execute_batch(
+            "INSERT INTO maintenance_event(id,asset_id,event_type,event_at,reminder_id,created_at)
+             VALUES('done','unit','other','2026-11-28','clean','t');",
+        )
+        .unwrap();
+        assert!(reminders(&conn, Some("unit"))
+            .unwrap_err()
+            .contains("no such table: asset_usage"));
     }
 
     #[test]
