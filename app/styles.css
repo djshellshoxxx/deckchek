@@ -1,10 +1,10 @@
 /* DeckChek design system — tokens per docs/GUI-DESIGN-RESEARCH.md §3 */
 :root {
   color-scheme: dark;
-  --bg: #0E1013; --surface: #171A1F; --raised: #1F2329; --sunken: #121418; --divider: #2A3039;
+  --bg: #0E1116; --surface: #171B22; --raised: #1F2329; --sunken: #121418; --divider: #2A303A;
   --border: #6B7482; --border-soft: #3A414C;
-  --text: #E8EAED; --text-muted: #A4ABB6; --text-faint: #8A92A0;
-  --accent: #5AA9FF; --accent-hover: #7DBBFF; --accent-soft: #15283E; --on-accent: #0E1013;
+  --text: #E6E8EC; --text-muted: #A4ABB6; --text-faint: #8A92A0;
+  --accent: #E8532A; --accent-hover: #F27955; --accent-soft: #31211C; --on-accent: #0E1116;
   --focus: #FFD166;
   --pass: #38C793; --pass-bg: #12302A;
   --review: #B79CFF; --review-bg: #251F3F;
@@ -802,3 +802,8 @@ dialog[data-ui-assistance] { background: var(--surface); color: var(--text); }
 .dev-gm-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 10px; }
 .dev-gm-step { border: 1px solid var(--divider); border-radius: var(--r-md); padding: 10px 12px; display: grid; gap: 6px; }
 .dev-gm-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* Official CDL signature keeps the product name and workflow rail intact. */
+.cdl-rail-home { color: var(--text); text-decoration: none; grid-template-rows: 32px auto; font: 600 10px/1 system-ui, sans-serif; }
+.cdl-rail-home svg { width: 32px; height: 32px; }
+.cdl-rail-home:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }

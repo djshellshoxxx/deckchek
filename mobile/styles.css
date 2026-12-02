@@ -1,9 +1,9 @@
 /* DeckChek Mobile. Tokens copied from docs/GUI-DESIGN-RESEARCH.md §3 (same values as app/styles.css); no remote assets. */
 :root {
   color-scheme: dark;
-  --bg: #0E1013; --surface: #171A1F; --raised: #1F2329; --divider: #2A3039;
-  --border: #6B7482; --text: #E8EAED; --text-muted: #A4ABB6;
-  --accent: #5AA9FF; --on-accent: #0E1013; --focus: #FFD166;
+  --bg: #0E1116; --surface: #171B22; --raised: #1F2329; --divider: #2A303A;
+  --border: #6B7482; --text: #E6E8EC; --text-muted: #A4ABB6;
+  --accent: #E8532A; --on-accent: #0E1116; --focus: #FFD166;
   --pass: #38C793; --pass-bg: #12302A; --warn: #F5B731; --warn-bg: #3A2E0E; --fail: #FF6F61; --fail-bg: #3F1B19; --info: #6CB6FF; --info-bg: #14293D;
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Consolas, "Courier New", monospace;
@@ -101,3 +101,13 @@ progress { max-width: none; margin: 8px 0; }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 @media (min-width: 640px) { .field-row { grid-template-columns: 180px 1fr; align-items: center; } }
+
+/* Circuit Drift Labs: local brand asset, keyboard-visible home link. */
+.cdl-home { display: inline-flex; align-items: center; gap: .65rem; min-height: 44px; max-width: 100%; padding: .35rem .65rem; border: 1px solid #4FB6C4; border-radius: 4px; background: #171B22; color: #E6E8EC; font: 600 .875rem/1.4 system-ui, sans-serif; text-decoration: none; overflow-wrap: anywhere; }
+.cdl-home img, .cdl-home svg { flex: 0 0 32px; width: 32px; height: 32px; }
+.cdl-home:hover { color: #fff; border-color: #E8532A; }
+.cdl-home:focus-visible { outline: 3px solid #4FB6C4; outline-offset: 3px; }
+.cdl-network { margin: 0 auto; padding: 1rem; max-width: 100%; }
+@media print { .cdl-home { color: #111; background: #fff; border-color: #555; } }
+
+.top { flex-wrap: wrap; align-items: center; }

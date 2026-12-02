@@ -1,5 +1,9 @@
 # DeckChek
 
+<a href="https://djshellshoxxx.github.io/circuitdriftlabs/"><img src="app/cdl-mark.svg" alt="Circuit Drift Labs" width="48" height="48"></a>
+
+[Explore Circuit Drift Labs](https://djshellshoxxx.github.io/circuitdriftlabs/) · [Project index](https://djshellshoxxx.github.io/circuitdriftlabs/#projects)
+
 DeckChek is a cross-platform DJ hardware diagnostic workstation for DJs, technicians, collectors, repair shops, rental fleets, and performers. Its planned editions cover vinyl, CDJs/media players, DJ controllers, and technician/engineering workflows, with an Ultimate edition combining all four. The separate MIDI Tester remains a free MIDI diagnostics tool.
 
 DeckChek is not a music player or DJ application. Its job is to measure, compare, diagnose, trend, and document DJ playback hardware and signal paths.
