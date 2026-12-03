@@ -12,6 +12,15 @@ captured unit (#118). The handoff records failure-first proof,
 independent acceptance, source identities, current qualification boundaries and
 the executable next-worker prompt.
 
+[PR #162](https://github.com/djshellshoxxx/deckchek/pull/162) is the single remote
+candidate. Follow-up corrections cover browser Equipment storage/reference
+preservation (#94), canonical JSON evidence (#83), non-destructive identity
+recovery (#150), truthful certificate history (#149), unverified local comparison
+labels (#98), and bounded Unicode-space diagnostic redaction (#69 remains open).
+The first complete combined Node 24 run passed 2,602 tests with one optional skip
+and no failures. Read the PR for the latest exact-source combined and hosted
+results; that initial result does not automatically qualify later changes.
+
 Inspect the candidate's current PR/Actions for final hosted and merge status.
 Hardware, distribution, historical audio #72 and the reserved later Pre-gig
 deletion slice remain separate. The dated ownership statements below are history.

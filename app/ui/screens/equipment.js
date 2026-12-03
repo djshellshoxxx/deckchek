@@ -39,6 +39,7 @@ const ENTITIES = {
 };
 const ORDER = ['asset', 'product', 'manufacturer', 'setup', 'venue', 'supportConfiguration'];
 function labelOf(opts, v) { return opts.find(([k]) => k === v)?.[1] || v || ''; }
+const referenceCollections = entity => [...new Set(ENTITIES[entity].fields.flatMap(field => field.type === 'ref' ? [field.ref] : field.type === 'components' ? ['asset'] : []))];
 
 export function createEquipmentScreen(section, { store = defaultStore } = {}) {
   const state = { entity: 'asset', search: '', records: {}, errors: {}, editing: null };
@@ -84,12 +85,21 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
     }
     renderTabs(); renderRows();
     if (!state.editing) renderEditor(); // a pending refresh must not discard a form's unsaved text
-    refreshSupportControls();
+    refreshCatalogControls();
   }
 
-  function supportUnavailable() { return state.errors.supportConfiguration || !state.records.supportConfiguration; }
+  const collectionUnavailable = entity => Boolean(state.errors[entity]) || !Array.isArray(state.records[entity]);
+  const editorUnavailable = entity => collectionUnavailable(entity) || referenceCollections(entity).some(collectionUnavailable);
 
-  function refreshSupportControls() {
+  function retryCollection(entity, id) {
+    const tab = state.entity;
+    const button = h('button', { type: 'button', id, class: 'btn btn-secondary btn-sm', text: `Retry ${ENTITIES[entity].title.toLowerCase()}`, onclick: () => {
+      if (active && state.entity === tab && button.isConnected) void loadAll();
+    } });
+    return button;
+  }
+
+  function refreshCatalogControls() {
     const relevant = ['supportConfiguration', 'setup'].includes(state.entity), status = $('#eq-support-status');
     status.replaceChildren();
     if (relevant) {
@@ -98,19 +108,25 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
         : 'Browser preview: support descriptions and setups are saved in this browser. Export or import them with the separate Equipment catalog file in Data & backup. Workspace JSON export does not include catalog supports or setups. Venue reports provide readable current descriptions.' }));
       const error = state.errors.supportConfiguration;
       if (error) status.append(h('p', { class: 'form-error', role: 'alert', text: `Could not load support descriptions: ${error}` }),
-        h('button', { type: 'button', id: 'eq-support-retry', class: 'btn btn-secondary btn-sm', text: 'Retry support descriptions', onclick: loadAll }));
+        retryCollection('supportConfiguration', 'eq-support-retry'));
       else if (!state.records.supportConfiguration) status.append(h('p', { text: 'Loading support descriptions…' }));
     }
-    $('#eq-add').disabled = state.entity === 'supportConfiguration' && Boolean(supportUnavailable());
-    const form = $('#eq-editor').querySelector('form');
-    if (!form || !relevant) return;
-    const select = form.querySelector('[name="supportConfigurationId"]');
-    if (select) {
-      const value = select.value;
-      select.replaceChildren(...refOptions('supportConfiguration', value).map(([v, text]) => h('option', { value: v, text, selected: String(value) === String(v) ? true : null })));
-      select.disabled = Boolean(supportUnavailable());
+    for (const entity of referenceCollections(state.entity).filter(entity => entity !== 'supportConfiguration')) {
+      const error = state.errors[entity];
+      if (error) status.append(h('p', { class: 'form-error', role: 'alert', text: `Could not load ${ENTITIES[entity].title.toLowerCase()}: ${error} Existing associations are kept; retry before saving.` }),
+        retryCollection(entity, `eq-reference-retry-${entity}`));
+      else if (collectionUnavailable(entity)) status.append(h('p', { text: `Loading ${ENTITIES[entity].title.toLowerCase()} before editing associations…` }));
     }
-    form.querySelector('[type="submit"]').disabled = Boolean(supportUnavailable()) || form.dataset.saving === 'true';
+    $('#eq-add').disabled = Boolean(state.errors[state.entity]) || (state.entity === 'supportConfiguration' && collectionUnavailable('supportConfiguration'));
+    const form = $('#eq-editor').querySelector('form');
+    if (!form) return;
+    for (const select of form.querySelectorAll('[data-catalog-ref]')) {
+      const entity = select.dataset.catalogRef, value = select.value;
+      select.replaceChildren(...refOptions(entity, value).map(([v, text]) => h('option', { value: v, text: !v && select.name === 'assetId' ? '— choose asset —' : text, selected: String(value) === String(v) ? true : null })));
+      select.value = value;
+      select.disabled = collectionUnavailable(entity);
+    }
+    form.querySelector('[type="submit"]').disabled = editorUnavailable(state.entity) || form.dataset.saving === 'true';
   }
 
   function renderTabs() {
@@ -134,13 +150,24 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
     tabs.querySelector('[aria-selected="true"]')?.focus();
   });
 
-  function select(entity) { generation++; state.entity = entity; state.editing = null; state.search = ''; $('#eq-search').value = ''; renderTabs(); renderRows(); renderEditor(); refreshSupportControls(); }
+  function select(entity) { generation++; state.entity = entity; state.editing = null; state.search = ''; $('#eq-search').value = ''; renderTabs(); renderRows(); renderEditor(); refreshCatalogControls(); }
 
   function renderRows() {
     const d = ENTITIES[state.entity], q = state.search.trim().toLowerCase();
     const rows = (state.records[state.entity] || []).filter(r => !q || `${d.name(r)} ${d.sub(r, ctx)}`.toLowerCase().includes(q));
     const host = $('#eq-rows');
-    if (state.entity === 'supportConfiguration' && supportUnavailable()) {
+    if (state.entity !== 'supportConfiguration' && state.errors[state.entity]) {
+      const entity = state.entity;
+      const retry = h('button', { type: 'button', class: 'btn btn-secondary', id: 'eq-load-retry', text: `Retry ${d.title.toLowerCase()}`, onclick: () => {
+        if (active && state.entity === entity && host.contains(retry)) void loadAll();
+      } });
+      host.replaceChildren(h('div', { class: 'empty empty-sm' },
+        h('h2', { text: `${d.title} could not be loaded` }),
+        h('p', { class: 'form-error', role: 'alert', text: state.errors[entity] }),
+        h('p', { text: 'Your saved data has not been replaced. Retry when storage is available.' }), retry));
+      return;
+    }
+    if (state.entity === 'supportConfiguration' && collectionUnavailable('supportConfiguration')) {
       host.replaceChildren(h('p', { text: state.errors.supportConfiguration ? 'Support descriptions could not be loaded.' : 'Loading support descriptions…' }));
       return;
     }
@@ -167,15 +194,15 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
   }
 
   function edit(record) {
-    if (state.entity === 'supportConfiguration' && supportUnavailable()) return;
-    generation++; state.editing = record ? structuredClone(record) : {}; renderRows(); renderEditor(); refreshSupportControls(); section.querySelector('#eq-editor input, #eq-editor select')?.focus();
+    if (state.errors[state.entity] || (state.entity === 'supportConfiguration' && collectionUnavailable('supportConfiguration'))) return;
+    generation++; state.editing = record ? structuredClone(record) : {}; renderRows(); renderEditor(); refreshCatalogControls(); section.querySelector('#eq-editor input, #eq-editor select')?.focus();
   }
 
   function refOptions(entity, selected = '') {
     let rows = state.records[entity] || [];
     if (entity === 'supportConfiguration') rows = rows.filter(r => r.deckPositionId == null || r.deckPositionId === state.editing?.deckPositionId || r.id === selected);
     const options = [['', '— none —'], ...rows.map(r => [r.id, ENTITIES[entity].name(r)])];
-    if (entity === 'supportConfiguration' && selected && !options.some(([id]) => id === selected)) options.push([selected, 'Assigned support record unavailable']);
+    if (selected && !options.some(([id]) => id === selected)) options.push([selected, `Assigned ${ENTITIES[entity].one} ${collectionUnavailable(entity) ? 'unavailable' : 'not found in this catalog'}`]);
     return options;
   }
 
@@ -184,7 +211,7 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
     const wrap = h('label', { class: `field ${f.type === 'textarea' || f.type === 'components' ? 'field-wide' : ''}`, for: id }, h('span', { class: 'field-label', text: `${f.label}${f.required ? ' *' : ''}` }));
     let input;
     if (f.type === 'select' || f.type === 'ref') {
-      input = h('select', { id, name: f.key, required: f.required || null });
+      input = h('select', { id, name: f.key, required: f.required || null, 'data-catalog-ref': f.type === 'ref' ? f.ref : null, disabled: f.type === 'ref' && collectionUnavailable(f.ref) });
       (f.type === 'ref' ? refOptions(f.ref, value) : f.options).forEach(([v, t]) => input.append(h('option', { value: v, text: t, selected: String(value ?? '') === String(v) ? true : null })));
     } else if (f.type === 'textarea') input = h('textarea', { id, name: f.key, rows: 3, maxlength: f.maxLength }, value ?? '');
     else input = h('input', { id, name: f.key, type: f.type || 'text', value: value ?? '', required: f.required || null, placeholder: f.placeholder || null, maxlength: f.maxLength, min: f.min, step: f.step });
@@ -198,7 +225,7 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
     const addRow = c => {
       const row = h('div', { class: 'component-row' });
       const role = h('select', { 'aria-label': 'Role', name: 'role' }); ROLES.forEach(([v, t]) => role.append(h('option', { value: v, text: t, selected: c.role === v ? true : null })));
-      const asset = h('select', { 'aria-label': 'Asset', name: 'assetId', required: true }); refOptions('asset').forEach(([v, t]) => asset.append(h('option', { value: v, text: v ? t : '— choose asset —', selected: c.assetId === v ? true : null })));
+      const asset = h('select', { 'aria-label': 'Asset', name: 'assetId', required: true, 'data-catalog-ref': 'asset', disabled: collectionUnavailable('asset') }); refOptions('asset', c.assetId).forEach(([v, t]) => asset.append(h('option', { value: v, text: v ? t : '— choose asset —', selected: c.assetId === v ? true : null })));
       const pos = h('input', { 'aria-label': 'Position', name: 'position', placeholder: 'Position (e.g. left)', value: c.position || '' });
       const del = h('button', { type: 'button', class: 'btn btn-ghost btn-icon', 'aria-label': 'Remove component', html: icon('minus', { size: 16 }), onclick: () => { row.remove(); } });
       row.dataset.id = c.id || '';
@@ -209,7 +236,7 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
     if ((components || []).some(component => component.settingsSnapshotId)) box.append(h('p', { class: 'muted small', text: 'Replacing a component asset clears only its saved settings association. Existing snapshot records are retained.' }));
     const add = h('button', { type: 'button', class: 'btn btn-secondary btn-sm', html: `${icon('plus', { size: 16 })}<span>Add component</span>` });
     add.addEventListener('click', () => { addRow({}); list.lastElementChild?.querySelector('select')?.focus(); });
-    if (!(state.records.asset || []).length) box.append(h('p', { class: 'muted small', text: 'Add assets first, then attach them here.' }));
+    if (!collectionUnavailable('asset') && !state.records.asset.length) box.append(h('p', { class: 'muted small', text: 'Add assets first, then attach them here.' }));
     box.append(list, add);
     return box;
   }
@@ -245,7 +272,7 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
     form.append(err, h('div', { class: 'form-actions' }, cancel, save));
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      if (save.disabled || !active || state.entity !== entity || !host.contains(form)) return;
+      if (save.disabled || editorUnavailable(entity) || !active || state.entity !== entity || !host.contains(form)) return;
       const owner = generation;
       const owns = () => active && generation === owner && state.entity === entity && host.contains(form);
       // Keep booth/position/support context, legacy keys and component settings snapshots.
@@ -279,15 +306,15 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
         if (!await reload(entity, owns)) return;
         generation++; state.editing = saved ? structuredClone(saved) : null;
         renderTabs(); renderRows(); renderEditor();
-        refreshSupportControls();
+        refreshCatalogControls();
         toast(`${d.one[0].toUpperCase() + d.one.slice(1)} ${isNew ? 'created' : 'saved'}.`, { type: 'success' });
       } catch (error) {
         if (!owns()) return;
         if (saved) {
           // Persisted successfully: retain the returned id so another edit cannot create a duplicate.
-          generation++; state.editing = structuredClone(saved); renderEditor(); refreshSupportControls();
+          generation++; state.editing = structuredClone(saved); renderEditor(); refreshCatalogControls();
           host.querySelector('.form-error').textContent = `Saved, but the catalog list could not be refreshed: ${error?.message || error}`;
-        } else { err.textContent = `Could not save: ${error?.message || error}`; save.disabled = false; form.dataset.saving = 'false'; }
+        } else { err.textContent = `Could not save: ${error?.message || error}`; form.dataset.saving = 'false'; refreshCatalogControls(); }
       }
     });
     host.replaceChildren(form);
@@ -319,12 +346,12 @@ export function createEquipmentScreen(section, { store = defaultStore } = {}) {
 
   $('#eq-search').addEventListener('input', e => { state.search = e.target.value; renderRows(); });
   $('#eq-add').addEventListener('click', () => edit(null));
-  renderTabs(); renderRows(); renderEditor(); refreshSupportControls(); loadAll();
+  renderTabs(); renderRows(); renderEditor(); refreshCatalogControls(); loadAll();
 
   return {
     onShow: () => {
       active = true; generation++;
-      renderEditor(); refreshSupportControls();
+      renderEditor(); refreshCatalogControls();
       loadAll();
       document.getElementById('inspector-title').textContent = 'About equipment';
       document.getElementById('inspector-body').innerHTML = `<div class="inspect"><p>Results are tied to an <strong>asset</strong> so you can track a deck over time. Products and manufacturers describe what an asset is; setups describe how assets are wired together.</p><h3>Storage</h3><p>${store.native ? 'Saved in the local DeckChek database on this computer.' : 'Browser preview: saved in this browser only.'}</p></div>`;

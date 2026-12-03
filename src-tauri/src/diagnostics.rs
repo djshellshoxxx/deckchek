@@ -255,11 +255,28 @@ fn ends_delimited_segment(c: char) -> bool {
     ends_segment(c) || c.is_control() || c == '\u{feff}'
 }
 
+// Horizontal Unicode space separators only; tabs, line separators and BOM remain
+// boundaries. Keep this explicit set in sync with JavaScript's isProfileSpace.
+fn is_profile_space(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\u{00a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}'
+            | '\u{202f}'
+            | '\u{205f}'
+            | '\u{3000}'
+    )
+}
+
 // For widening, treat an adjacent, closed, non-nested wrapper as a path boundary. Bare strings
 // (including redact_value's strings before JSON serialization) retain the token rule.
-// Allow ASCII spaces and known placeholder atoms, since literals/emails run first.
+// Allow horizontal spaces in the profile component and known placeholder atoms,
+// since literals/emails run first. Child-path lookahead keeps its existing limits.
 fn delimited_profile_end(text: &[char], start: usize, p: usize, token_end: usize) -> usize {
-    if text.get(token_end) != Some(&' ') && starts_with_placeholder(text, token_end).is_none() {
+    if !text.get(token_end).is_some_and(|&c| is_profile_space(c))
+        && starts_with_placeholder(text, token_end).is_none()
+    {
         return token_end;
     }
     let close = match start.checked_sub(1).and_then(|i| text.get(i)) {
@@ -277,7 +294,7 @@ fn delimited_profile_end(text: &[char], start: usize, p: usize, token_end: usize
             k += n;
             continue;
         }
-        if text[k] == ' ' {
+        if is_profile_space(text[k]) {
             if k == p {
                 return token_end;
             }
@@ -289,7 +306,7 @@ fn delimited_profile_end(text: &[char], start: usize, p: usize, token_end: usize
     }
     if !has_space
         || k == p
-        || text[k - 1] == ' '
+        || is_profile_space(text[k - 1])
         || k == text.len()
         || (text[k] != close && !is_sep(text[k]))
     {

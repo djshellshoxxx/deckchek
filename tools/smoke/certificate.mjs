@@ -15,7 +15,7 @@ const PROFILE = 'pioneer-plx-crss12';
 function certMock() {
   const before = window.__TAURI__.core.invoke;
   const files = {}, stored = [];
-  const state = { files, stored, nextOpen: null, pdfFail: false, seeded: false, signCalls: 0, identityFail: false, newIdentityFail: false, extractDelay: {} };
+  const state = { files, stored, nextOpen: null, pdfFail: false, seeded: false, signCalls: 0, identityFail: false, newIdentityFail: false, newIdentityCalls: 0, listFail: false, extractDelay: {} };
   window.__cert = state;
   const engine = () => import('/certificate.js');
   const b64 = bytes => btoa(String.fromCharCode(...bytes));
@@ -46,8 +46,10 @@ function certMock() {
       }
       return out;
     }
-    if (cmd === 'signing_get_identity' && state.identityFail) throw { code: 'key_corrupt', message: 'The signing key is corrupt (mock)' };
+    if (cmd === 'signing_get_identity' && state.identityFail) throw { code: typeof state.identityFail === 'string' ? state.identityFail : 'key_corrupt', message: state.identityFail === true ? 'The signing key is corrupt (mock)' : 'Signing identity read unavailable (mock)' };
     if (cmd === 'signing_create_identity') {
+      if (args.confirm !== true) throw { code: 'confirmation_required', message: 'Replacing the identity requires confirmation' };
+      state.newIdentityCalls++;
       if (state.newIdentityFail) throw { code: 'io', message: 'Disk full (mock)' };
       state.identityFail = false;
       return { fingerprint: await fingerprint(), createdAt: '2026-10-01T00:00:00Z', publicKeyB64: b64(PK), protection: 'dpapi' };
@@ -83,7 +85,10 @@ function certMock() {
       const { fileJson, ...summary } = row;
       return summary;
     }
-    if (cmd === 'certificate_list') return stored.filter(r => !args.assetId || r.assetId === args.assetId).map(({ fileJson, ...s }) => s);
+    if (cmd === 'certificate_list') {
+      if (state.listFail) throw { code: 'db', message: 'Certificate list unavailable (mock)' };
+      return stored.filter(r => !args.assetId || r.assetId === args.assetId).map(({ fileJson, ...s }) => s);
+    }
     if (cmd === 'certificate_get') return stored.find(r => r.id === args.id) || null;
     if (cmd === 'photo_attach') return { photoId: 'p', sha256: 'x', linkId: 'l' };
     return before(cmd, args);
@@ -167,7 +172,20 @@ export default async function run({ browser, base, check, ROOT, SHOTS }) {
     check('regression: removing the last photo moves focus to "Add photos"', afterLast.left === 0 && afterLast.id === 'cert-add-photo', JSON.stringify(afterLast));
   }
 
-  // "Create new identity": focus is not lost; a failure is announced
+  // A transient read offers safe retry and distinguishes last-known from current identity.
+  await page.evaluate(() => { window.__cert.identityFail = 'db'; });
+  await page.click('.rail-item[data-screen="verify"]');
+  await page.click('.rail-item[data-screen="certificate"]');
+  await page.waitForSelector('#cert-retry-identity');
+  check('cert: database identity failure offers read retry without key replacement',
+    (await page.locator('#cert-new-identity').count()) === 0 && (await page.locator('#cert-fp').count()) === 0
+      && (await page.locator('#cert-last-fp').count()) === 1 && /Last confirmed fingerprint/.test(await page.locator('#cert-identity').innerText()));
+  await page.evaluate(() => { window.__cert.identityFail = false; });
+  await page.focus('#cert-retry-identity'); await page.keyboard.press('Enter');
+  await page.waitForSelector('#cert-fp');
+  check('cert: retry recovers the existing identity without creating a key', await page.evaluate(() => window.__cert.newIdentityCalls === 0));
+
+  // Explicit corruption permits confirmation; failed replacement returns to safe read retry.
   await page.evaluate(() => { window.__cert.identityFail = true; window.__cert.newIdentityFail = true; });
   await page.click('.rail-item[data-screen="verify"]');
   await page.click('.rail-item[data-screen="certificate"]');
@@ -178,8 +196,10 @@ export default async function run({ browser, base, check, ROOT, SHOTS }) {
   await page.click('#confirm-ok');
   await page.waitForFunction(() => /Disk full/.test(document.querySelector('#cert-identity')?.textContent || ''));
   const failState = await page.evaluate(() => ({ id: document.activeElement?.id, status: document.getElementById('cert-status')?.textContent || '' }));
-  check('regression: a failed "Create new identity" keeps focus on the button and announces the error', failState.id === 'cert-new-identity' && /Disk full/.test(failState.status), JSON.stringify(failState));
+  check('regression: a failed "Create new identity" focuses read retry and announces the error', failState.id === 'cert-retry-identity' && /Disk full/.test(failState.status) && (await page.locator('#cert-new-identity').count()) === 0, JSON.stringify(failState));
   await page.evaluate(() => { window.__cert.newIdentityFail = false; });
+  await page.click('#cert-retry-identity');
+  await page.waitForSelector('#cert-new-identity');
   await page.focus('#cert-new-identity');
   await page.keyboard.press('Enter');
   await page.waitForSelector('#confirm-dialog[open]');
@@ -217,6 +237,18 @@ export default async function run({ browser, base, check, ROOT, SHOTS }) {
   await page.waitForFunction(() => /Certificate signed/.test(document.getElementById('cert-status')?.textContent || ''));
   check('cert: success announced and history lists the certificate', (await page.locator('#cert-history .cert-history-row').count()) === 1);
   await shot(page, 'certificate-signed');
+  await page.evaluate(() => { window.__cert.listFail = true; });
+  await page.click('.rail-item[data-screen="verify"]');
+  await page.click('.rail-item[data-screen="certificate"]');
+  await page.waitForSelector('#cert-retry-history');
+  check('cert: failed history refresh retains visibly last-loaded evidence instead of claiming emptiness',
+    (await page.locator('#cert-history .cert-history-row').count()) === 1 && /Last loaded certificates/.test(await page.locator('#cert-history-list').innerText())
+      && /Certificate list unavailable/.test(await page.locator('#cert-history-list').innerText()) && !/No certificates yet/.test(await page.locator('#cert-history-list').innerText()));
+  await page.evaluate(() => { window.__cert.listFail = false; });
+  await page.click('#cert-retry-history');
+  await page.waitForFunction(() => !document.getElementById('cert-retry-history') && document.getElementById('cert-history-list')?.getAttribute('aria-busy') === 'false');
+  check('cert: history retry refreshes records without signing or storing another certificate',
+    await page.evaluate(() => window.__cert.signCalls === 1 && window.__cert.stored.length === 1 && document.activeElement?.id === 'cert-history-h'));
 
   // verify VALID
   await page.click('.rail-item[data-screen="verify"]');
@@ -235,6 +267,10 @@ export default async function run({ browser, base, check, ROOT, SHOTS }) {
   await page.waitForFunction(() => /MODIFIED/.test(document.getElementById('verify-badge')?.textContent || ''));
   check('cert AC-4: one-byte edit -> MODIFIED naming "content hash mismatch"', /content hash mismatch/.test(await page.locator('#verify-reasons').innerText()));
   check('cert: MODIFIED shows the changed section against the stored original', /payload\.unit\.serial/.test(await page.locator('#verify-diff').innerText()));
+  const comparison = await page.locator('#verify-comparison').innerText();
+  check('cert: local comparison explicitly avoids attributing an unverified file to this install', /Comparison with a local certificate/.test(comparison)
+    && /relationship is unverified/.test(comparison) && /does not establish that this installation signed the imported file/.test(comparison)
+    && !/Changed since this install signed it/.test(comparison));
   check('regression: a MODIFIED file does not claim it was issued by this install', !/issued by this DeckChek install/.test(await page.locator('#verify-result').innerText()));
   // a forged file copying this install's fingerprint and issue time (but not a stored hash) is not diffed
   // against a stored record: the unverified fingerprint is never used to pick one

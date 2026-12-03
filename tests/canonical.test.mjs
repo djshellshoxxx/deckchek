@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { canonicalJson, canonicalBytes, canonicalSha256, isCanonical, CanonicalJsonError, MAX_DEPTH } from '../app/canonical-json.js';
 import { sha256Hex, sha256HexSync, sha256Bytes } from '../app/sha256.js';
+import { contentHash, CertificateError } from '../app/certificate.js';
 
 const V = JSON.parse(readFileSync(new URL('./fixtures/canonical-vectors.json', import.meta.url), 'utf8'));
 const nodeSha = x => createHash('sha256').update(x).digest('hex');
@@ -59,6 +60,102 @@ test('values JSON cannot carry are rejected, never dropped', () => {
   assert.equal(canonicalJson(Number.MAX_SAFE_INTEGER), '9007199254740991');
   assert.throws(() => canonicalJson(Number.MAX_SAFE_INTEGER + 1), CanonicalJsonError);
   assert.throws(() => canonicalJson(0.5), /decimal strings/);
+});
+
+test('regression #83: inherited data cannot fill a sparse array', () => {
+  const items = new Array(1), proto = Object.create(Array.prototype);
+  Object.defineProperty(proto, '0', { value: 'inherited evidence' });
+  Object.setPrototypeOf(items, proto);
+  assert.throws(() => canonicalJson({ measurements: items }), e =>
+    e instanceof CanonicalJsonError && e.path === '$.measurements[0]' && /sparse/.test(e.message));
+});
+
+test('regression #83: an inherited array getter is rejected without execution', () => {
+  let reads = 0;
+  const items = new Array(1), proto = Object.create(Array.prototype);
+  Object.defineProperty(proto, '0', { get() { reads++; return 'inherited evidence'; } });
+  Object.setPrototypeOf(items, proto);
+  let failure;
+  try { canonicalJson(items); } catch (e) { failure = e; }
+  assert.equal(reads, 0, 'an inherited getter must never execute');
+  assert.ok(failure instanceof CanonicalJsonError);
+  assert.equal(failure.path, '$[0]');
+});
+
+for (const [kind, make, key, path] of [
+  ['object', () => ({}), 'reading', '$.evidence.reading'],
+  ['array', () => new Array(1), '0', '$.evidence[0]'],
+]) {
+  test(`regression #83: ${kind} accessors never run in text, byte or hash canonicalization`, () => {
+    let reads = 0;
+    const evidence = make();
+    Object.defineProperty(evidence, key, { enumerable: true, get() { return ++reads; } });
+    for (const encode of [canonicalJson, canonicalBytes, canonicalSha256]) {
+      let failure;
+      try { encode({ evidence }); } catch (e) { failure = e; }
+      assert.equal(reads, 0, 'even a changing getter must never execute');
+      assert.ok(failure instanceof CanonicalJsonError);
+      assert.equal(failure.path, path);
+    }
+  });
+
+  test(`regression #83: ${kind} setter-only properties are not JSON data`, () => {
+    const evidence = make();
+    Object.defineProperty(evidence, key, { enumerable: true, set() { assert.fail('must not invoke a setter'); } });
+    assert.throws(() => canonicalJson({ evidence }), e => e instanceof CanonicalJsonError && e.path === path);
+  });
+}
+
+for (const [name, make, key, enumerable] of [
+  ['hidden object field', () => ({ reading: 1 }), 'notes', false],
+  ['enumerable object symbol', () => ({ reading: 1 }), Symbol('notes'), true],
+  ['hidden object symbol', () => ({ reading: 1 }), Symbol('notes'), false],
+  ['named array field', () => [1], 'notes', true],
+  ['hidden array field', () => [1], 'notes', false],
+  ['enumerable array symbol', () => [1], Symbol('notes'), true],
+  ['hidden array symbol', () => [1], Symbol('notes'), false],
+  ['noncanonical array index', () => [1], '01', true],
+  ['negative array index', () => [1], '-1', true],
+  ['out-of-range array index', () => [1], '4294967295', true],
+]) {
+  test(`regression #83: ${name} cannot silently disappear from canonical evidence`, () => {
+    const value = make();
+    Object.defineProperty(value, key, { value: 'must not disappear', enumerable });
+    assert.throws(() => canonicalJson({ evidence: value }), CanonicalJsonError);
+  });
+}
+
+test('regression #83: certificate content hashing refuses live evidence without side effects', async () => {
+  const file = JSON.parse(readFileSync(new URL('./fixtures/certificate/valid-v1.deckchek-cert.json', import.meta.url), 'utf8'));
+  assert.equal(await contentHash(file.payload), file.integrity.contentHash, 'the existing signed payload keeps its hash');
+  const serial = file.payload.unit.serial;
+  let reads = 0;
+  Object.defineProperty(file.payload.measurements[0], 'value', { enumerable: true, get() {
+    file.payload.unit.serial = 'changed by getter';
+    return String(++reads);
+  } });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await assert.rejects(() => contentHash(file.payload), e => e instanceof CertificateError && e.code === 'not_canonical');
+    assert.equal(reads, 0);
+    assert.equal(file.payload.unit.serial, serial);
+  }
+});
+
+test('ordinary, null-prototype and frozen JSON data preserve the established canonical bytes', () => {
+  const source = '{"constructor":"data","__proto__":{"safe":true},"a":[0,-1,"0.25",null,false]}';
+  const expected = '{"__proto__":{"safe":true},"a":[0,-1,"0.25",null,false],"constructor":"data"}';
+  const plain = JSON.parse(source);
+  const noProto = Object.assign(Object.create(null), JSON.parse(source));
+  const frozen = JSON.parse(source);
+  Object.freeze(frozen.__proto__); Object.freeze(frozen.a); Object.freeze(frozen);
+  for (const value of [plain, noProto, frozen]) {
+    assert.equal(canonicalJson(value), expected);
+    assert.deepEqual(canonicalBytes(value), new Uint8Array(Buffer.from(expected)));
+  }
+  // Array indices are serialized even when non-enumerable; no value is omitted.
+  const dense = [1, 2];
+  Object.defineProperty(dense, '0', { enumerable: false });
+  assert.equal(canonicalJson(dense), '[1,2]');
 });
 
 test('error paths point at the offending value', () => {

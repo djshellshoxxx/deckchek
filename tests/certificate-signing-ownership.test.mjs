@@ -21,7 +21,7 @@ const until = async (check, message = 'operation completed') => {
   assert.ok(check(), message);
 };
 
-async function mount(t, { stage, attachError = false, cancelFirst = false } = {}) {
+async function mount(t, { stage, attachError = false, cancelFirst = false, listErrorAfterStore = false } = {}) {
   const gate = deferred(), entered = deferred(), calls = { version: 0, calibration: 0, chooser: 0, signs: [], writes: [], stores: [], attachments: [], lists: [] };
   let held = false;
   const pause = async (name, value) => {
@@ -49,7 +49,11 @@ async function mount(t, { stage, attachError = false, cancelFirst = false } = {}
   const api = {
     native: true,
     identity: async () => ({ fingerprint: 'a'.repeat(16), protection: 'file-user-only' }),
-    list: async id => { calls.lists.push(id); return []; },
+    list: async id => {
+      calls.lists.push(id);
+      if (listErrorAfterStore && calls.stores.length) { listErrorAfterStore = false; throw new Error('Certificate list refresh unavailable'); }
+      return [];
+    },
     sign: async payload => { calls.signs.push(structuredClone(payload)); return pause('sign', { contentHash: 'a'.repeat(64), signatureB64: btoa('s'.repeat(64)), publicKeyB64: btoa('p'.repeat(32)), fingerprint: 'a'.repeat(16) }); },
     writeFolder: async (dir, files, allowed) => { calls.writes.push({ dir, files: structuredClone(files), allowed }); return pause('export', {}); },
     store: async record => { calls.stores.push(structuredClone(record)); return pause('store', { id: `certificate-${record.assetId}` }); },
@@ -138,6 +142,21 @@ test('gallery attachment failure remains a warning after signed files and certif
   assert.match(f.byId('cert-status').textContent, /Gallery is unavailable/);
   assert.match(f.byId('cert-status').textContent, /embedded in the signed certificate/);
   assert.doesNotMatch(f.byId('cert-status').textContent, /was not created/);
+});
+
+test('a failed post-storage history refresh cannot turn successful signing into failed storage or repeat signing on retry', async t => {
+  const f = await mount(t, { listErrorAfterStore: true });
+  f.sign(); await until(() => f.calls.stores.length === 1); await f.done();
+  assert.equal(f.calls.signs.length, 1); assert.equal(f.calls.stores.length, 1);
+  assert.match(f.byId('cert-status').textContent, /Certificate signed/);
+  assert.doesNotMatch(f.byId('cert-status').textContent, /was not created/);
+  assert.match(f.byId('cert-history-list').textContent, /Certificate list refresh unavailable/);
+  assert.doesNotMatch(f.byId('cert-history-list').textContent, /No certificates yet/);
+  f.byId('cert-retry-history').click(); await settle();
+  assert.equal(f.calls.signs.length, 1); assert.equal(f.calls.stores.length, 1);
+  assert.equal(f.calls.lists.length, 3);
+  assert.match(f.byId('cert-history-list').textContent, /No certificates yet/);
+  assert.match(f.byId('cert-status').textContent, /Certificate signed/);
 });
 
 test('cancelling the chooser releases operation ownership for an explicit retry', async t => {

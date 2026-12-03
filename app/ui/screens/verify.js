@@ -30,10 +30,9 @@ export function classifyFile(name, size) {
 const HASH_RE = /^[0-9a-f]{64}$/;
 
 /**
- * Pure: the stored certificate a checked file came from, or null. Matched only on a content hash: the verified hash of
- * a VALID file, or the hash written in a MODIFIED file (the signed original's hash when only the payload was edited).
- * Never on the fingerprint, issue time or serial of a file whose signature did not verify: anyone can copy those
- * (FS-20 review). A match only ever shows this install's own record next to the file.
+ * Pure: a stored comparison candidate, or null. Matched only on a content hash: the verified hash of a VALID file,
+ * or the unverified hash written in a MODIFIED file. Anyone can copy the latter; a match does not establish where
+ * the checked file came from or who signed it. Never match on an unchecked fingerprint, issue time or serial.
  */
 export function findStoredOriginal(rows, rep) {
   const hash = rep?.status === 'valid' ? rep.contentHash : rep?.status === 'modified' ? rep.declaredHash : null;
@@ -77,23 +76,40 @@ export function createVerifyScreen(section, { api = createCertificateApi(), dial
     } else {
       rep = await verifyCertificateText(json, { verifySignature: webCryptoVerify });
     }
-    let payload = rep.payload || null, diff = [];
+    let payload = rep.payload || null, comparison = null;
     if (!payload && rep.status !== 'unverifiable') { try { payload = parseStrictJson(json).payload; } catch { payload = null; } }
-    if (native && rep.status === 'modified' && payload) diff = await diffAgainstStored(rep, payload);
+    if (native && rep.status === 'modified' && payload) comparison = await compareAgainstStored(rep, payload);
     if (my !== token) return;
-    render(rep, payload, diff, sourceName);
+    render(rep, payload, comparison, sourceName);
   }
 
-  async function diffAgainstStored(rep, payload) {
+  async function compareAgainstStored(rep, payload) {
     try {
-      const match = findStoredOriginal(await api.list(null), rep);
-      if (!match) return [];
+      const rows = await api.list(null);
+      if (!Array.isArray(rows)) throw new Error('Local certificate list is unavailable.');
+      const match = findStoredOriginal(rows, rep);
+      if (!match) return { status: 'not-found' };
       const rec = await api.get(match.id);
-      return diffPayload(parseStrictJson(rec.fileJson).payload, payload);
-    } catch { return []; }
+      const storedPayload = parseStrictJson(rec.fileJson).payload;
+      if (!storedPayload || typeof storedPayload !== 'object' || Array.isArray(storedPayload)) throw new Error('Stored certificate payload is unavailable.');
+      return { status: 'matched', diff: diffPayload(storedPayload, payload) };
+    } catch (e) { return { status: 'unavailable', error: friendly(e) }; }
   }
 
-  function render(rep, payload, diff, sourceName) {
+  function comparisonView(comparison) {
+    if (!comparison) return '';
+    if (comparison.status === 'matched') return h('div', { id: 'verify-comparison' },
+      h('h3', { text: 'Comparison with a local certificate' }),
+      h('p', { class: 'small muted', text: 'This file claims the content hash of a locally stored certificate. Their relationship is unverified; this comparison does not establish that this installation signed the imported file.' }),
+      comparison.diff.length ? h('div', { id: 'verify-diff' }, h('ul', { class: 'cert-list' }, ...comparison.diff.map(p => h('li', { text: p }))))
+        : h('p', { text: 'No payload differences were found. This does not change the MODIFIED verification result.' }));
+    return h('div', { id: 'verify-comparison' },
+      h('h3', { text: 'Local comparison unavailable' }),
+      h('p', { text: comparison.status === 'not-found' ? 'No matching certificate was found in the available local records.'
+        : `Could not load the local certificate for comparison. ${comparison.error}` }));
+  }
+
+  function render(rep, payload, comparison, sourceName) {
     const badge = verifyBadge(rep);
     const dl = h('dl', { class: 'cert-meta' });
     const row = (k, v) => { if (v != null && v !== '') dl.append(h('dt', { text: k }), h('dd', { text: String(v) })); };
@@ -114,7 +130,7 @@ export function createVerifyScreen(section, { api = createCertificateApi(), dial
         // Only a verified file may claim this install as its issuer: the fingerprint in a MODIFIED file is unchecked.
         h('span', { class: 'small muted', text: rep.status === 'valid' && rep.issuedByThisInstall === true ? ' (issued by this DeckChek install)' : ' — compare it with the fingerprint the seller gave you separately.' })) : '',
       h('ul', { class: 'cert-reasons', id: 'verify-reasons' }, ...(rep.reasons || []).map(r => h('li', { text: r }))),
-      diff.length ? h('div', { id: 'verify-diff' }, h('h3', { text: 'Changed since this install signed it' }), h('ul', { class: 'cert-list' }, ...diff.map(p => h('li', { text: p })))) : '',
+      comparisonView(comparison),
       dl,
       payload && rep.status === 'valid' && payload.unit?.photos?.length ? h('p', { class: 'small muted', text: `${payload.unit.photos.length} photo(s) embedded in the signed data.` }) : '');
     const text = `${badge.label}${badge.expired ? ', EXPIRED' : ''}. ${(rep.reasons || []).join('. ')}`;

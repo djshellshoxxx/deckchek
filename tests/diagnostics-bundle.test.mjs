@@ -18,6 +18,20 @@ for (const v of vectors) {
   });
 }
 
+test('wrapped profiles redact every Unicode space separator while retaining surrounding diagnostics', () => {
+  const spaces = [0x20, 0xa0, 0x1680, ...Array.from({ length: 11 }, (_, i) => 0x2000 + i), 0x202f, 0x205f, 0x3000];
+  for (const cp of spaces) {
+    const space = String.fromCodePoint(cp);
+    for (const [prefix, sep] of [['C:\\Users\\', '\\'], ['/home/', '/'], ['/Users/', '/']]) {
+      const input = `open "${prefix}Casey${space}Moss${sep}Logs" failed: access denied`;
+      const expected = `open "${prefix}<user>${sep}Logs" failed: access denied`;
+      assert.equal(redactText(input), expected, `U+${cp.toString(16)} in ${prefix}`);
+      assert.equal(redactText(expected), expected, 'idempotent');
+      assert.equal(redactText(`${prefix}Casey${space}Moss${sep}Logs`), `${prefix}<user>${space}Moss${sep}Logs`, 'bare text keeps the conservative boundary');
+    }
+  }
+});
+
 test('redaction: Windows usernames in paths, %USERNAME% value, machine name, emails, serials (AC-6)', () => {
   const ctx = { user: 'JohnDoe', profile: 'C:\\Users\\JohnDoe', host: 'GIGBOX-7', serials: ['A1B2C3D4E5'] };
   const text = [

@@ -13,6 +13,15 @@ System Health scan coverage across its consumers. Inspect the candidate's PR for
 source-specific hosted qualification and integration; scoped unit tests do not
 establish hardware or release acceptance.
 
+The continued integrity cycle on [PR #162](https://github.com/djshellshoxxx/deckchek/pull/162)
+adds browser catalog preservation and association-safe retry, own-descriptor
+canonicalization, non-destructive identity recovery, truthful certificate-list
+availability, explicitly unverified local comparison, and bounded Unicode-space
+path redaction. The handoff distinguishes the complete initial Node pass,
+focused follow-up results, independent findings/repairs and the remaining hosted
+and physical gates. Native signing-key rotation #95 and scheduled backup #85
+remain unfinished; the renderer corrections do not claim to resolve them.
+
 The following 21 November text and older snapshots are retained as history;
 their pending PR and worker statements do not describe the current queue.
 
