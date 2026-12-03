@@ -28,6 +28,7 @@ export function parseMethod(method) {
 }
 
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+const PROFILE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // Profile values in messages: a parsed object such as {"toString": 0} throws when turned into a string.
 const show = v => (v !== null && typeof v === 'object' ? (Array.isArray(v) ? '[array]' : '[object]') : String(v).slice(0, 80));
 
@@ -36,7 +37,7 @@ export function validateProfile(p) {
   const errors = [], warnings = [];
   if (!isObj(p)) return { ok: false, errors: ['profile is not an object'], warnings };
   if (p.schemaVersion !== 1) errors.push(`unsupported schemaVersion ${show(p.schemaVersion)}`);
-  if (typeof p.id !== 'string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(p.id)) errors.push('id must be kebab-case');
+  if (typeof p.id !== 'string' || !PROFILE_ID.test(p.id)) errors.push('id must be kebab-case');
   for (const k of ['manufacturer', 'model', 'summary']) if (typeof p[k] !== 'string' || !p[k].trim()) errors.push(`${k} is required`);
   if (!CATEGORIES.includes(p.category)) errors.push(`unknown category "${show(p.category)}"`);
   if (p.image != null && (!isObj(p.image) || typeof p.image.file !== 'string')) errors.push('image.file is required when image is set');
@@ -73,10 +74,17 @@ export function validateProfile(p) {
   return { ok: errors.length === 0, errors, warnings };
 }
 
-/** Load index.json then every profile it lists. Invalid profiles are reported, not thrown. */
+/** Load a valid index and every profile it lists. Partial results are display-only,
+ * never authority for retiring profiles that failed to load. */
 export async function loadProfiles({ base = './devices/', fetchJson = defaultFetchJson } = {}) {
   const index = await fetchJson(`${base}index.json`);
-  const ids = Array.isArray(index?.profiles) ? index.profiles : [];
+  if (!isObj(index) || index.schemaVersion !== 1 || !Array.isArray(index.profiles)) {
+    throw new Error('Invalid device profile index: expected schemaVersion 1 and a profiles array.');
+  }
+  const ids = Array.from(index.profiles);
+  if (ids.some(id => typeof id !== 'string' || !PROFILE_ID.test(id)) || new Set(ids).size !== ids.length) {
+    throw new Error('Invalid device profile index: profile identities must be unique kebab-case strings.');
+  }
   const profiles = [], problems = [];
   await Promise.all(ids.map(async (id, order) => {
     try {
@@ -90,7 +98,7 @@ export async function loadProfiles({ base = './devices/', fetchJson = defaultFet
     }
   }));
   profiles.sort((a, b) => a.order - b.order);
-  return { profiles: profiles.map(x => x.profile), warnings: Object.fromEntries(profiles.map(x => [x.profile.id, x.warnings])), problems };
+  return { profiles: profiles.map(x => x.profile), warnings: Object.fromEntries(profiles.map(x => [x.profile.id, x.warnings])), problems, complete: problems.length === 0 };
 }
 
 async function defaultFetchJson(url) {

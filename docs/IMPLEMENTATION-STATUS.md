@@ -1,5 +1,21 @@
 # DeckChek implementation status
 
+## Current engineering continuation — 2 December 2026
+
+The [current handoff](DECKCHEK-CONTINUATION-HANDOFF.md#current-engineering-cycle--2-december-2026)
+reconciles the actual `b26d490` main baseline, merged Player audio export #161,
+previously held recovery work, new catalog integrity #132, certificate ownership
+#118, independent reviews
+and actual local verification. Recovery includes truthful unavailable-state and
+save acknowledgements, retained drafts/results, restore-session ownership,
+external-link consent, current mobile export details, responsive Quick Check and
+System Health scan coverage across its consumers. Inspect the candidate's PR for
+source-specific hosted qualification and integration; scoped unit tests do not
+establish hardware or release acceptance.
+
+The following 21 November text and older snapshots are retained as history;
+their pending PR and worker statements do not describe the current queue.
+
 Current state: 21 November 2026, America/Los_Angeles. Use the
 [continuation handoff](DECKCHEK-CONTINUATION-HANDOFF.md) for current source,
 worker ownership and gates. The [dated history](IMPLEMENTATION-STATUS-HISTORY-2026-11-21.md)

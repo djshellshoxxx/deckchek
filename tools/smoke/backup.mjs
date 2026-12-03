@@ -1,6 +1,7 @@
 // FS-08 smoke: Data & backup screen. Browser mode keeps the JSON workspace actions;
 // separate catalog/history smoke modules cover their archives. Mocked desktop mode
-// covers backup, restore confirmation, capture_running and workspace import.
+// covers backup, restore confirmation, capture_running, local-settings recovery
+// after a committed restore, and workspace import.
 import { watchConsole, tauriMock } from './core.mjs';
 
 function backupMock() {
@@ -93,12 +94,53 @@ export default async function run({ browser, base, check, SHOTS, tmp }) {
   await page.waitForFunction(() => /capture is running/i.test(document.querySelector('#restore-error')?.innerText || ''));
   check('restore: capture_running shows a friendly message and keeps the dialog open', (await page.locator('dialog.data-dialog[open]').count()) === 1 && /Stop the capture/.test(await page.locator('#restore-error').innerText()));
   await shot(page, 'backup-capture-running');
+  const previousSettings = await page.evaluate(() => {
+    window.__denyRestoredSettings = true;
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'deckchek.ui.v1' && window.__denyRestoredSettings) throw new DOMException('Storage is full.', 'QuotaExceededError');
+      return write.call(this, key, value);
+    };
+    return localStorage.getItem('deckchek.ui.v1');
+  });
   await page.click('#restore-confirm');
-  await page.waitForFunction(() => /Restore complete/.test(document.querySelector('#data-status')?.innerText || ''), null, { timeout: 4000 }).catch(() => {});
+  await page.waitForSelector('#data-restore-outcome[open] #data-restore-retry');
   const restore = await page.evaluate(() => window.__backupCalls.filter(c => c.cmd === 'backup_restore').map(c => c.args));
   check('restore: only calls Rust with confirm:true', restore.length === 2 && restore.every(a => a.confirm === true));
-  await page.waitForLoadState('load');
+  check('restore: committed database and failed local settings have distinct feedback',
+    /Database restored\..*App settings could not be saved/.test(await page.locator('#data-restore-outcome-message').innerText()));
+  check('restore: denied local write preserves existing settings', await page.evaluate(() => localStorage.getItem('deckchek.ui.v1')) === previousSettings);
+  await page.keyboard.press('Escape');
+  await page.evaluate(async () => { const { go } = await import('./ui/shell.js'); go('quick'); });
+  check('restore: recovery dialog and old session remain blocked until reload',
+    await page.locator('#data-restore-outcome[open]').isVisible() && await page.locator('#screen-data:not([hidden])').isVisible());
+  await shot(page, 'backup-local-settings-recovery');
+  await page.evaluate(() => {
+    window.__denyRestoredSettings = false;
+    const schedule = window.setTimeout;
+    window.setTimeout = function (run, delay, ...args) {
+      // Keep the production reload callback, but release it after assertions so
+      // a slow CI worker cannot lose this document midway through verification.
+      if (delay === 1800 && document.getElementById('data-restore-outcome')) {
+        window.__runRestoredReload = () => run(...args);
+        return 0;
+      }
+      return schedule.call(this, run, delay, ...args);
+    };
+  });
+  await page.click('#data-restore-retry');
+  await page.waitForFunction(() => /Restore complete/.test(document.querySelector('#data-restore-outcome-message')?.innerText || ''));
+  check('restore: local retry succeeds without repeating the native restore',
+    await page.evaluate(() => window.__backupCalls.filter(c => c.cmd === 'backup_restore').length === 2));
   check('restore: restored UI settings were written before reload', await page.evaluate(() => JSON.parse(localStorage.getItem('deckchek.ui.v1') || '{}').theme === 'light'));
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.evaluate(() => {
+      if (typeof window.__runRestoredReload !== 'function') throw new Error('The successful restore did not schedule a reload.');
+      window.__runRestoredReload();
+    }),
+  ]);
+  check('restore: completed recovery reloads with the restored settings', await page.evaluate(() => JSON.parse(localStorage.getItem('deckchek.ui.v1') || '{}').theme === 'light'));
   await ctx.close();
 
   // ----- workspace import (desktop) -----

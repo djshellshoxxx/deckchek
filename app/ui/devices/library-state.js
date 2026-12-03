@@ -13,23 +13,28 @@ export const lib = {
   assets: [], results: [],
 };
 
-let loading = null;
+let loading = null, loadingInFlight = false;
 let cacheSequence = 0, publishedSequence = 0;
 
 // Acknowledged local writes own newer cache state than any read already in flight.
 const markCacheMutation = () => { publishedSequence = ++cacheSequence; };
 
-/** Load profiles and sync them into the catalog once per session (idempotent; safe to call repeatedly). */
+/** Load and sync once per session. Explicit retries share any running attempt so
+ * a slower earlier sync cannot retire profiles from a later library snapshot. */
 export function ensureLibrary({ force = false } = {}) {
-  if (loading && !force) return loading;
+  if (loading && (!force || loadingInFlight)) return loading;
+  loadingInFlight = true;
   lib.loading = true;
+  lib.created = 0;
   loading = (async () => {
     try {
-      const { profiles, problems, warnings } = await loadProfiles();
+      const { profiles, problems, warnings, complete } = await loadProfiles();
       // SPEC-34: screens see the completed plan (baseline tests for uncovered capabilities);
       // the catalog sync keeps receiving the researched profiles unchanged.
       lib.profiles = profiles.map(completePlan); lib.problems = problems; lib.warnings = warnings;
-      try {
+      if (!complete) {
+        lib.syncError = 'The device library is incomplete. Existing equipment was kept. Retry the library load before syncing.';
+      } else try {
         const synced = await store.syncDeviceProfiles(profiles);
         lib.products = new Map(synced.map(s => [s.profileId, s.productId]));
         lib.syncError = null;
@@ -43,7 +48,10 @@ export function ensureLibrary({ force = false } = {}) {
       lib.error = null;
     } catch (error) {
       lib.error = String(error?.message || error);
+      lib.syncError = null;
+      lib.problems = [];
     } finally {
+      loadingInFlight = false;
       lib.loading = false;
       lib.ready = true;
       emit('devices');

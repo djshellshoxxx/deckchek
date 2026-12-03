@@ -1,5 +1,125 @@
 # DeckChek continuation handoff
 
+## Current engineering cycle — 2 December 2026
+
+This section supersedes the dated source and worker instructions below. The owner
+authorized implementation, independent review, qualification and ordinary merges
+for this cycle. Historical failures and checkpoint branches remain preserved.
+
+### Source and consolidation
+
+The cycle began at main `b26d4907a22287ea0bd50e07f4da7d752b8544cd`, after
+[PR #161](https://github.com/djshellshoxxx/deckchek/pull/161) and the CDL branding
+change. The live inventory contained zero open PRs and 92 branches, with 22
+non-ancestor refs. Useful unintegrated code was concentrated in the reviewed
+November 21 checkpoint stack. Its older Player implementation was superseded by
+#161 and was not recovered over the newer capture identity/retention safeguards.
+
+One candidate, `integration/deckchek-recovery-20261202`, consolidates the useful
+recovery slices and the new catalog/certificate corrections. Read its current PR and Actions
+before deciding whether it is qualified or merged; this source checkpoint does
+not itself assert a release or completed hosted qualification.
+
+| Area | Implemented behavior | Origin / tracking |
+| --- | --- | --- |
+| History and Gear Ledger | Failed/malformed inventories remain visible; stale loads retire; unknown photo inventory blocks an incomplete folder export | `8664c590`, #76/#77 |
+| Mapper | Unreadable/corrupt collections cannot be overwritten; failed saves retain drafts and Retry | `cbd959b8`, #82 |
+| Links and CDL | Userinfo/nondefault ports require fresh consent; the marked CDL link uses external-link policy even on a shared Pages host | `e7fca004`, #84; new CDL regression |
+| Mobile and Quick Check | Current export fields own all export routes, cleared details stay cleared, inherited routes reject, narrow panes fit | `8664c590`/`1889bfc7`, #80/#81 |
+| Backup and calibration | Storage acknowledgements are truthful; committed database restore is separated from local-settings recovery; the old renderer stays blocked until reload | `34afefa58`; native scheduled-backup #85 remains open |
+| Service | Both missing before and missing after values make a comparison incomplete | `34afefa58`, #86 |
+| Pre-gig | Failed writes retain drafts/results; retry saves without rerunning measurements; malformed collections remain unchanged | `42a0b70c`, bounded #87 recovery |
+| System Health | Required scan coverage governs all-clear in screen, HTML/PDF, diagnostics and setup; delayed announcements and partial empty-result wording are corrected | `1fe2c32e`, #89 |
+| Device catalog | Only a validated, completely loaded manifest authorizes retirement sync; partial loads preserve saved equipment and expose a request-owned Retry | new #132 correction |
+| Certificate creation | Signing acquires ownership before awaiting; captured unit/results/photos stay associated through every asynchronous seam; stale views and failed gallery copies cannot silently replace current state | new #118 correction |
+
+The recovery implementations were frozen as `ab65cde`, `d2554dc`, `4977d443`
+and `0180ba82`; two independent reviewers accepted their respective scopes.
+The new catalog fix was frozen as `23f4a912` and independently accepted.
+The certificate fix was frozen as `56ef5c67` and independently accepted after
+review-driven corrections for removed-unit fallback, A→B→A history and delayed
+announcements. Native signing/key storage and signed-data formats are unchanged.
+Cherry-picking the catalog fix required combining the Mapper fixture's optional
+browser/native support with the valid schema-version field; both were retained.
+The History compatibility assertion now requires all newly reported errors.
+The audio-session assertion retains its original tolerance and adds the observed
+gain/playback level to failure text. No measurement threshold was relaxed.
+
+### Actual local verification
+
+Counts below are overlapping selections, not additive coverage totals.
+
+| Scope | Observed result |
+| --- | --- |
+| History/Ledger/Mapper recovery | 206 passed, zero failures, one optional Mixxx skip; independent boundary review 20/20 |
+| Links/mobile recovery | 92/92; final CDL/link/mobile selection 44/44; independent boundary review 23/23 |
+| Backup/Service/Pre-gig | 334/334; independent source/test review accepted |
+| System Health and shared report consumers | 151/151; independent source/test review accepted |
+| Catalog integrity and Device/wizard consumers | 67/67; independent real-store/bridge-boundary selection 12/12 |
+| Certificate and photo consumers | 83/83; independent ownership/lifecycle selection 30/30 |
+| Combined catalog/Mapper fixture | 15/15 |
+| Versioned-index shared screen fixtures | 42/42 |
+
+Defects were reproduced before the corrections: storage screen/boundary selection
+3 pass/23 fail; exceptional-link consent 2/14; mobile stale-export 0/1; shared-host
+CDL 0/2; Backup/Service/Pre-gig 32 pass/45 fail; System Health 34 pass/23 fail;
+four System Health follow-ups 0/4; catalog integrity 2/10 and actual Retry UI 0/2.
+Certificate ownership reproduced 0/12 before correction; added delayed decode,
+cancel/retry, view-history and removed-unit regressions were also run before their
+corrections. The completed new ownership suite contains 23 cases.
+Some broad exploratory runs were interrupted or failed before a result; these
+are not counted as passes. The original main serial Node 24 run was interrupted
+with exit 130 after 1,205 reported passing cases during execution-service stalls;
+it is an incomplete baseline, not a complete-suite result or an audio #72 fix.
+
+Device index, timecode facts, 25 migrations, mobile vendor/cache consistency,
+45-profile coverage and static GLib-backport provenance checks passed. Actual
+optimized GLib/native execution remains a hosted gate. Local third-party-notice
+verification could not start Cargo metadata because Cargo is absent. The local
+Chromium wrapper lacks its binary, and the standard Playwright install was denied
+by the download endpoint (HTTP 403); no local browser execution or screenshot is
+claimed. Authored browser smoke now covers the restore outcome dialog, denied
+local settings, Escape/navigation blocking, local-only retry and actual reload.
+
+### Remaining work and ownership
+
+All November 21 recovery review trios are completed. Their historical "active"
+labels below are not current reservations. The later unexecuted Pre-gig
+preset-deletion candidate `ac31e028`/`bd74570` still has unresolved R20 ownership;
+do not reconstruct or overwrite that separate slice without resolving its state.
+The current cycle's independent workers use detached worktrees and root alone
+owns publication/integration. No other checkpoint branch was moved or deleted.
+
+Release remains gated by exact candidate standard/nightly/platform checks,
+physical audio/MIDI/reference validation, the Fleet real-database/hardware
+walkthrough, signing/distribution decisions and Linux x86 runtime acceptance.
+Fleet stays default-off. Keep its diagnostic ref at `69fc06e`; do not rerun or
+move that frozen historical experiment. #161's later Fleet performance correction
+is retained. The unexplained Node 24 audio #72 observations and diagnostics #69
+remain separate work. Native automatic-backup #85 and broader Player
+pitch/persistence/reporting/transport qualification are also unfinished.
+
+After qualification, prioritize reproducing and repairing tracked signing-key
+rotation atomicity #95, verification provenance #98, destructive identity recovery
+#150, browser catalog storage preservation #94 and strict canonical JSON #83.
+These are tracked source findings, not new confirmed runtime observations here.
+
+### Next execution prompt
+
+> Work in djshellshoxxx/deckchek. Read this current section and refresh main,
+> integration/deckchek-recovery-20261202, its PR and exact-head Actions. Finish
+> qualification and repair concrete failures, preserving every regression and
+> source-specific failed result. Merge only after independent acceptance and all
+> applicable gates pass, with a fresh base and expected-head guard. Preserve the
+> original checkpoint branches, current Player/Fleet fixes and CDL branding.
+> Continue with the highest-impact reproducible open integrity issue listed
+> above, using isolated workers and one consolidated candidate. Keep native,
+> browser, synthetic and physical evidence distinct, leave Fleet off, respect
+> the reserved later Pre-gig slice, and update this handoff with exact commits,
+> actual tests, integration state and the next actionable objective.
+
+## Historical source and ownership snapshot — 21 November 2026
+
 Current as of 21 November 2026, America/Los_Angeles. This is the current source,
 ownership and qualification index. The [complete preceding history](DECKCHEK-CONTINUATION-HANDOFF-HISTORY-2026-11-21.md)
 is preserved byte-for-byte, including original failures and dated evidence.

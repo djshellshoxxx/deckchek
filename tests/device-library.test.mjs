@@ -40,7 +40,7 @@ test('validateProfile reports structural errors', () => {
 
 test('loadProfiles fetches the index and reports bad files without throwing', async () => {
   const profile = byId('pioneer-djm-a9');
-  const files = { './devices/index.json': { profiles: [profile.id, 'broken', 'missing'] }, [`./devices/profiles/${profile.id}.json`]: profile, './devices/profiles/broken.json': { id: 'broken' } };
+  const files = { './devices/index.json': { schemaVersion: 1, profiles: [profile.id, 'broken', 'missing'] }, [`./devices/profiles/${profile.id}.json`]: profile, './devices/profiles/broken.json': { id: 'broken' } };
   const res = await loadProfiles({ fetchJson: async url => { if (!(url in files)) throw new Error('404'); return files[url]; } });
   assert.deepEqual(res.profiles.map(p => p.id), [profile.id]);
   assert.deepEqual(res.problems.map(p => p.id).sort(), ['broken', 'missing']);

@@ -111,7 +111,8 @@ async function loadCalibrationRuns(profile, results) {
 export function createCertificateScreen(section, { api = createCertificateApi(), photoStore = createPhotoStore(), dialog = globalThis.window?.__TAURI__?.dialog } = {}) {
   const native = isNative() && api.native;
   const st = { key: null, identity: null, identityError: null, identityCreating: false, photos: [], busy: false, history: [], historyKey: null, validDays: DEFAULT_VALID_DAYS, form: null };
-  let historyRequest = 0, identityRequest = 0;
+  let historyRequest = 0, identityRequest = 0, viewRevision = 0, photoRevision = 0;
+  let operation = null, visible = true, disposed = false;
   section.innerHTML = `
     <header class="screen-head"><div class="screen-title"><span class="screen-icon">${icon('file', { size: 24 })}</span><div><h1 tabindex="-1">Certificates</h1>
       <p class="lede">A dated, tamper-evident test certificate for a unit you sell: every test in its plan, measured values with uncertainty and calibration state, photos, a SHA-256 content hash and an Ed25519 signature.</p></div></div>
@@ -121,13 +122,29 @@ export function createCertificateScreen(section, { api = createCertificateApi(),
   const q = s => section.querySelector(s);
   const status = q('#cert-status'), body = q('#cert-body');
   q('#cert-go-verify').addEventListener('click', () => go('verify', { focus: true }));
-  const say = (text, { assertive = false } = {}) => { status.textContent = text; if (assertive) announce(text, { assertive }); };
+  const say = (text, { assertive = false, isCurrent = () => true } = {}) => {
+    if (!isCurrent()) return;
+    status.textContent = text; if (assertive) announce(text, { assertive, isCurrent });
+  };
+  const ownsView = op => !disposed && visible && op.key === st.key && op.viewRevision === viewRevision;
+  const sayFor = (op, text, options = {}) => say(text, { ...options, isCurrent: () => ownsView(op) });
 
   const selection = () => {
     const [profileId, assetId] = String(st.key || '').split('::');
     const profile = profileById(profileId), asset = lib.assets.find(a => a.id === assetId) || null;
     return profile && asset ? { profile, asset } : null;
   };
+
+  function renderBusy() {
+    const sel = selection();
+    const ready = sel && readiness(sel.profile, resultsFor(sel.asset.id), { now: Date.now() }).ready;
+    for (const id of ['cert-sign', 'cert-preview', 'cert-draft']) {
+      const button = q(`#${id}`);
+      if (!button) continue;
+      button.disabled = st.busy || (id === 'cert-sign' && !ready);
+      if (st.busy) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
+    }
+  }
 
   function render() {
     if (!native) {
@@ -138,16 +155,23 @@ export function createCertificateScreen(section, { api = createCertificateApi(),
     if (!lib.ready) { body.replaceChildren(h('div', { class: 'empty', html: '<span class="spinner" aria-hidden="true"></span><h2>Loading your device library…</h2>' })); return; }
     const opts = unitOptions(lib.profiles, unitsFor);
     if (!opts.length) { body.replaceChildren(h('div', { class: 'empty', id: 'cert-empty', html: `${icon('devices', { size: 40 })}<h2>No certificates yet</h2><p>Add your unit in Devices and run its test plan; the certificate is made from those results.</p>` }, h('button', { type: 'button', class: 'btn btn-primary', text: 'Open Devices', onclick: () => go('devices', { focus: true }) }))); return; }
-    if (!opts.some(o => o.value === st.key)) st.key = opts[0].value;
+    if (!opts.some(o => o.value === st.key)) {
+      viewRevision++; photoRevision++; st.key = opts[0].value; st.photos = []; status.textContent = '';
+    }
     const picker = h('select', { id: 'cert-unit' }, ...opts.map(o => h('option', { value: o.value, text: o.label })));
     picker.value = st.key;
-    picker.addEventListener('change', () => { st.key = picker.value; st.photos = []; render(); q('#cert-unit')?.focus(); loadHistory(); });
+    picker.addEventListener('change', () => {
+      if (disposed || q('#cert-unit') !== picker) return;
+      viewRevision++; photoRevision++; st.key = picker.value; st.photos = []; status.textContent = '';
+      render(); q('#cert-unit')?.focus(); loadHistory();
+    });
     const sel = selection();
     const ready = readiness(sel.profile, resultsFor(sel.asset.id), { now: Date.now() });
     body.replaceChildren(
       h('div', { class: 'field cert-picker' }, h('label', { class: 'field-label', for: 'cert-unit', text: 'Unit' }), picker),
       readinessCard(sel, ready), identityCard(), formCard(sel, ready), h('section', { class: 'card', id: 'cert-preview-card', hidden: true }), historyCard());
     renderHistory();
+    renderBusy();
   }
 
   function readinessCard({ profile, asset }, ready) {
@@ -220,6 +244,7 @@ export function createCertificateScreen(section, { api = createCertificateApi(),
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Remove', 'aria-label': `Remove photo ${p.name}`, onclick: () => removePhoto(i) }))));
     // The repaint destroys the activated button: move focus to the next Remove button (or "Add photos") and announce it.
     const removePhoto = i => {
+      if (disposed || key !== st.key || q('#cert-form') !== form) return;
       st.photos.splice(i, 1); paintPhotos();
       const left = photoList.querySelectorAll('button');
       (left[Math.min(i, left.length - 1)] || photoBtn).focus();
@@ -229,16 +254,22 @@ export function createCertificateScreen(section, { api = createCertificateApi(),
     photoInput.addEventListener('change', async () => {
       const files = [...photoInput.files];
       photoInput.value = '';
+      const revision = photoRevision;
+      const current = () => !disposed && visible && key === st.key && revision === photoRevision && q('#cert-form') === form;
       for (const f of files) {
         try {
           const head = new Uint8Array(await f.slice(0, 16).arrayBuffer());
+          if (!current()) return;
           const problem = photoProblem(head, f.size, st.photos.length);
-          if (problem) { say(problem, { assertive: true }); continue; }
+          if (problem) { say(problem, { assertive: true, isCurrent: current }); continue; }
           say(`Processing photo ${f.name}…`);
           const prepared = await preparePhoto(f);
+          if (!current()) return;
+          const limit = photoProblem(head, f.size, st.photos.length);
+          if (limit) { say(limit, { assertive: true, isCurrent: current }); continue; }
           st.photos.push({ name: f.name.replace(/\.[^.]+$/, '') + '.jpg', sha256: prepared.sha256, dataB64: bytesToBase64(prepared.bytes), bytes: prepared.bytes });
           paintPhotos(); say(`${st.photos.length} photo${st.photos.length === 1 ? '' : 's'} attached.`);
-        } catch (e) { say(`Could not use that photo: ${friendly(e)}`, { assertive: true }); }
+        } catch (e) { say(`Could not use that photo: ${friendly(e)}`, { assertive: true, isCurrent: current }); }
       }
     });
     const err = h('p', { class: 'cert-error', id: 'cert-form-error', role: 'alert' });
@@ -262,23 +293,37 @@ export function createCertificateScreen(section, { api = createCertificateApi(),
       return { serial: serial.value, firmware: firmware.value, tester: tester.value, notes: notes.value };
     };
     async function run(kind) {
-      if (st.busy) return;
+      if (st.busy || disposed || !visible || key !== st.key || q('#cert-form') !== form) return;
       const f = collect();
       if (!f) return;
-      const cur = selection();
-      const cal = calibrationStatus();
-      const results = resultsFor(cur.asset.id);
-      let payload;
+      // Reserve ownership before version/calibration reads or any native work.
+      // Navigation and edits may continue, but only this detached snapshot can be signed.
+      const op = { key, viewRevision: ++viewRevision };
+      operation = op; st.busy = true; renderBusy();
       try {
-        const deckchekVersion = await (globalThis.window?.__TAURI__?.app?.getVersion?.() ?? Promise.resolve('')).catch(() => '');
-        const runs = await loadCalibrationRuns(cur.profile, results);
-        // AC-6: calibration as recorded with each measurement; the profile active now is only a dated fallback.
-        payload = buildPayloadAsMeasured({ asset: cur.asset, profile: cur.profile, results,
-          ...f, photos: st.photos, validDays: st.validDays, now: new Date(), deckchekVersion: deckchekVersion || '' }, { runs, current: cal.state === 'calibrated' ? cal.profile : null });
-      } catch (e) { err.textContent = e instanceof CertificateError ? `Cannot build the certificate: ${e.message}` : friendly(e); return; }
-      if (kind === 'preview') return showPreview(payload);
-      if (kind === 'draft') return exportDraft(payload);
-      return signAndExport(cur, payload);
+        let payload;
+        try {
+          op.selection = structuredClone(selection());
+          const { profile, asset } = op.selection;
+          const cal = structuredClone(calibrationStatus());
+          const results = structuredClone(resultsFor(asset.id));
+          op.photos = st.photos.map(p => ({ name: p.name, sha256: p.sha256, dataB64: p.dataB64, bytes: p.bytes.slice() }));
+          const validDays = st.validDays, now = new Date();
+          const deckchekVersion = await (globalThis.window?.__TAURI__?.app?.getVersion?.() ?? Promise.resolve('')).catch(() => '');
+          const runs = await loadCalibrationRuns(profile, results);
+          // AC-6: calibration as recorded with each measurement; the profile active now is only a dated fallback.
+          payload = buildPayloadAsMeasured({ asset, profile, results, ...f, photos: op.photos, validDays, now,
+            deckchekVersion: deckchekVersion || '' }, { runs, current: cal.state === 'calibrated' ? cal.profile : null });
+        } catch (e) {
+          if (ownsView(op)) err.textContent = e instanceof CertificateError ? `Cannot build the certificate: ${e.message}` : friendly(e);
+          return;
+        }
+        if (kind === 'preview') { if (ownsView(op)) showPreview(payload); return; }
+        if (kind === 'draft') return await exportDraft(payload, op);
+        return await signAndExport(op, payload);
+      } finally {
+        if (operation === op) { operation = null; st.busy = false; if (!disposed) renderBusy(); }
+      }
     }
     return form;
   }
@@ -291,21 +336,20 @@ export function createCertificateScreen(section, { api = createCertificateApi(),
     card.querySelector('h2').focus();
   }
 
-  async function exportDraft(payload) {
+  async function exportDraft(payload, op) {
     try {
       const r = await saveTextFile({ suggestedName: `${certificateBaseName(payload)}-DRAFT`, ext: 'html', content: renderCertificateHtml(assembleCertificateFile(payload), { draft: true }) });
-      if (!r.cancelled) toast('Draft certificate saved. It is unsigned and marked DRAFT.', { type: 'success', actions: savedActions(r.path) });
-    } catch (e) { say(`Could not save the draft: ${friendly(e)}`, { assertive: true }); }
+      if (!r.cancelled && ownsView(op)) toast('Draft certificate saved. It is unsigned and marked DRAFT.', { type: 'success', actions: savedActions(r.path) });
+    } catch (e) { sayFor(op, `Could not save the draft: ${friendly(e)}`, { assertive: true }); }
   }
 
-  async function signAndExport({ profile, asset }, payload) {
-    const btn = q('#cert-sign');
-    st.busy = true; if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
+  async function signAndExport(op, payload) {
+    const { profile, asset } = op.selection;
     try {
       const chosen = await dialog?.open?.({ directory: true, multiple: false, title: 'Choose a folder for the certificate' });
       const dir = Array.isArray(chosen) ? chosen[0] : chosen;
-      if (!dir) { say('Export cancelled.'); return; }
-      say('Signing…');
+      if (!dir) { sayFor(op, 'Export cancelled.'); return; }
+      sayFor(op, 'Signing…');
       const sign = await api.sign(payload);
       const file = assembleCertificateFile(payload, sign);
       let pdfHtml = null;
@@ -314,24 +358,27 @@ export function createCertificateScreen(section, { api = createCertificateApi(),
         const css = await loadPrintCss().catch(() => null);
         pdfHtml = composePrintable('certificate', { file }, { ...readPdfSettings(settings), css, appVersion: payload.deckchekVersion }).html;
       }
-      say('Writing files…');
+      sayFor(op, 'Writing files…');
       const out = await exportCertificateFiles({ api, dir, file, pdfHtml });
       const stored = await api.store({ assetId: asset.id, profileId: profile.id, fileJson: JSON.stringify(file), pdfPath: out.pdfPath, jsonPath: out.jsonPath });
-      for (const p of st.photos) {
-        try { await photoStore.attach({ ownerKind: 'certificate', ownerId: stored.id, bytes: p.bytes, caption: p.name }); } catch { /* the photo is embedded in the certificate; the gallery link is optional */ }
+      const photoErrors = [];
+      for (const p of op.photos) {
+        try { await photoStore.attach({ ownerKind: 'certificate', ownerId: stored.id, bytes: p.bytes, caption: p.name }); }
+        catch (e) { photoErrors.push(friendly(e)); }
       }
-      showPreview(payload, file);
       const verdict = payload.verdict;
-      const msg = `Certificate signed: ${VERDICT_LABEL[verdict]}. ${out.pdfPath ? 'PDF and' : 'HTML (the PDF could not be created) and'} .deckchek-cert.json saved.`;
-      say(msg, { assertive: true });
-      toast(out.pdfError ? `${msg} PDF error: ${out.pdfError.message}` : msg, { type: out.pdfError ? 'warn' : 'success', timeout: 10000, actions: savedActions(out.pdfPath || out.htmlPath || out.jsonPath) });
-      await loadHistory();
+      const gallery = photoErrors.length ? ` ${photoErrors.length} photo${photoErrors.length === 1 ? '' : 's'} could not be linked to the gallery: ${photoErrors.join('; ')}. These photos remain embedded in the signed certificate.` : '';
+      const msg = `Certificate signed: ${VERDICT_LABEL[verdict]}. ${out.pdfPath ? 'PDF and' : 'HTML (the PDF could not be created) and'} .deckchek-cert.json saved.${gallery}`;
+      if (ownsView(op)) {
+        showPreview(payload, file);
+        sayFor(op, msg, { assertive: true });
+        toast(out.pdfError ? `${msg} PDF error: ${out.pdfError.message}` : msg, { type: out.pdfError || photoErrors.length ? 'warn' : 'success', timeout: 10000, actions: savedActions(out.pdfPath || out.htmlPath || out.jsonPath) });
+      }
+      if (ownsView(op)) await loadHistory();
     } catch (e) {
       const code = e?.code;
-      if (code === 'key_corrupt') { st.identityError = friendly(e); q('#cert-identity')?.replaceWith(identityCard()); }
-      say(`The certificate was not created: ${friendly(e)}`, { assertive: true });
-    } finally {
-      st.busy = false; if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
+      if (code === 'key_corrupt' && ownsView(op)) { st.identityError = friendly(e); q('#cert-identity')?.replaceWith(identityCard()); }
+      sayFor(op, `The certificate was not created: ${friendly(e)}`, { assertive: true });
     }
   }
 
@@ -374,14 +421,22 @@ export function createCertificateScreen(section, { api = createCertificateApi(),
   render();
   return {
     onShow: async () => {
+      if (disposed) return;
+      const revision = ++viewRevision; photoRevision++; visible = true;
       const handoff = takeHandoff('certificate');
       if (native) {
         await ensureLibrary(); await refreshUnits();
-        if (handoff?.profileId && handoff?.assetId) st.key = `${handoff.profileId}::${handoff.assetId}`;
+        if (disposed || !visible || revision !== viewRevision) return;
+        if (handoff?.profileId && handoff?.assetId) {
+          const key = `${handoff.profileId}::${handoff.assetId}`;
+          if (key !== st.key) { st.key = key; st.photos = []; status.textContent = ''; }
+        }
       }
       render();
       if (native) { loadIdentity(); loadHistory(); }
     },
+    onHide: () => { visible = false; viewRevision++; photoRevision++; },
+    dispose: () => { disposed = true; visible = false; viewRevision++; photoRevision++; historyRequest++; identityRequest++; },
     onEscape: () => { const card = q('#cert-preview-card'); if (card && !card.hidden) { card.hidden = true; q('#cert-sign, #cert-preview')?.focus(); return true; } return false; },
   };
 }
