@@ -49,6 +49,26 @@ test('redaction applies to every text part (seeded values)', async () => {
   assert.ok(r.files.some(f => f.name === 'system-health.json'));
 });
 
+test('quoted multiword paths redact through bundle JSON without changing System Health coverage', async () => {
+  const systemHealth = {
+    status: 'partial',
+    coverage: { status: 'partial', drivers: 'complete', events: 'failed' },
+    errors: ['read "/home/Casey\u202fMoss/scan.log" failed: access denied'],
+  };
+  const input = {
+    settings: { note: 'open "C:\\Users\\Casey\u00a0Moss\\Logs" failed' },
+    systemHealth,
+  };
+  const redacted = await buildBrowserBundleParts(input);
+  assert.deepEqual(JSON.parse(text(redacted, 'settings.json')), { note: 'open "C:\\Users\\<user>\\Logs" failed' });
+  assert.deepEqual(JSON.parse(text(redacted, 'system-health.json')), {
+    ...systemHealth, errors: ['read "/home/<user>/scan.log" failed: access denied'],
+  });
+  assert.equal(systemHealth.errors[0], 'read "/home/Casey\u202fMoss/scan.log" failed: access denied', 'source remains unchanged');
+  const raw = await buildBrowserBundleParts({ ...input, redact: false });
+  assert.deepEqual(JSON.parse(text(raw, 'system-health.json')), systemHealth, 'explicit redaction-off export remains unchanged');
+});
+
 test('zip output has matching central directory count', async () => {
   const r = await buildBrowserBundleZip({ appVersion: '0.0.5', settings: {}, runs: [] });
   const v = new DataView(r.zip.buffer, r.zip.byteOffset, r.zip.byteLength);

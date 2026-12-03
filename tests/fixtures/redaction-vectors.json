@@ -337,5 +337,73 @@
   "ctx": {},
   "input": "\"C:\\Program Files\\DeckChek\" ready",
   "expected": "\"C:\\Program Files\\DeckChek\" ready"
+ },
+ {
+  "name": "quoted Windows profile with nonbreaking space",
+  "ctx": {},
+  "input": "open \"C:\\Users\\Casey\u00a0Moss\\Logs\" failed",
+  "expected": "open \"C:\\Users\\<user>\\Logs\" failed"
+ },
+ {
+  "name": "quoted Unix profile with narrow nonbreaking space",
+  "ctx": {},
+  "input": "profile='/home/Harper\u202fFinch' ready",
+  "expected": "profile='/home/<user>' ready"
+ },
+ {
+  "name": "bracketed Unix profile with ideographic space",
+  "ctx": {},
+  "input": "[/Users/Zoë\u3000Lark/Library] ready",
+  "expected": "[/Users/<user>/Library] ready"
+ },
+ {
+  "name": "wrapped profile with mixed horizontal spaces",
+  "ctx": {},
+  "input": "(C:\\Users\\Casey \u2009Moss\u205fFinch\\Logs) ready",
+  "expected": "(C:\\Users\\<user>\\Logs) ready"
+ },
+ {
+  "name": "wrapped Unicode profile space after literal replacement",
+  "ctx": {
+   "user": "Casey"
+  },
+  "input": "\"C:\\Users\\Casey\u00a0Moss\\Logs\"",
+  "expected": "\"C:\\Users\\<user>\\Logs\""
+ },
+ {
+  "name": "wrapped Unicode profile space after email replacement",
+  "ctx": {},
+  "input": "\"/home/casey@example.org\u2002Moss/Logs\"",
+  "expected": "\"/home/<user>/Logs\""
+ },
+ {
+  "name": "leading Unicode profile space does not authorize widening",
+  "ctx": {},
+  "input": "\"/home/\u00a0Harper Finch\" ready",
+  "expected": "\"/home/\u00a0Harper Finch\" ready"
+ },
+ {
+  "name": "trailing Unicode profile space does not authorize widening",
+  "ctx": {},
+  "input": "\"/home/Harper Finch\u00a0\" ready",
+  "expected": "\"/home/<user> Finch\u00a0\" ready"
+ },
+ {
+  "name": "bare Unicode profile space retains conservative fallback",
+  "ctx": {},
+  "input": "C:\\Users\\Casey\u00a0Moss\\Logs",
+  "expected": "C:\\Users\\<user>\u00a0Moss\\Logs"
+ },
+ {
+  "name": "quoted profile tab remains a control boundary",
+  "ctx": {},
+  "input": "\"/home/Harper\tFinch/Logs\" ready",
+  "expected": "\"/home/<user>\tFinch/Logs\" ready"
+ },
+ {
+  "name": "quoted profile line break remains a control boundary",
+  "ctx": {},
+  "input": "\"/home/Harper\nFinch/Logs\" ready",
+  "expected": "\"/home/<user>\nFinch/Logs\" ready"
  }
 ]

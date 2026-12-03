@@ -1,4 +1,31 @@
-# DeckChek engineering checkpoint — 21 November 2026
+# DeckChek engineering checkpoint — 2 December 2026
+
+## Current continuation
+
+Read the [current handoff](docs/DECKCHEK-CONTINUATION-HANDOFF.md#current-engineering-cycle--2-december-2026).
+The single `integration/deckchek-recovery-20261202` candidate recovers reviewed
+History/Ledger, Mapper, link, mobile/layout, backup/calibration, Service, Pre-gig
+and System Health fixes onto main `b26d490`, preserving the newer Player export,
+Fleet query correction and CDL branding. It also prevents partial profile loads
+from retiring saved equipment (#132) and binds certificate signing/photos to the
+captured unit (#118). The handoff records failure-first proof,
+independent acceptance, source identities, current qualification boundaries and
+the executable next-worker prompt.
+
+[PR #162](https://github.com/djshellshoxxx/deckchek/pull/162) is the single remote
+candidate. Follow-up corrections cover browser Equipment storage/reference
+preservation (#94), canonical JSON evidence (#83), non-destructive identity
+recovery (#150), truthful certificate history (#149), unverified local comparison
+labels (#98), and bounded Unicode-space diagnostic redaction (#69 remains open).
+The first complete combined Node 24 run passed 2,602 tests with one optional skip
+and no failures. Read the PR for the latest exact-source combined and hosted
+results; that initial result does not automatically qualify later changes.
+
+Inspect the candidate's current PR/Actions for final hosted and merge status.
+Hardware, distribution, historical audio #72 and the reserved later Pre-gig
+deletion slice remain separate. The dated ownership statements below are history.
+
+## Historical checkpoint — 21 November 2026
 
 ## Current source and ownership
 

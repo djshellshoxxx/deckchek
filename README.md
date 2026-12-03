@@ -114,6 +114,14 @@ DeckChek should prefer repeatable measurements over opaque scores. Scores exist 
 
 ## Status
 
+The December 2 engineering continuation consolidates previously held reliability
+fixes for History/Ledger, Mapper, backups, Pre-gig, Service, mobile exports and
+System Health, and adds protection against equipment retirement after partial
+profile downloads and certificate/photo identity changes during signing. The
+[current handoff](docs/DECKCHEK-CONTINUATION-HANDOFF.md#current-engineering-cycle--2-december-2026)
+records verified behavior, independent review, source-specific tests and remaining
+integration/release gates. The source41 counts below are historical evidence.
+
 The source41 continuation adds profile-bound learned MIDI maps, an optional native incident attachment containing a selected running monitor's latest reading, and manufacturer-backed MIDI transport facts for fourteen profiles plus Push3's 16-in/16-out USB audio counts. The matrix retains 45 profiles, 506 handwritten checks, 187 generated checks and zero gaps, with 22 conditional audio profiles and 3 conditional MIDI profiles / 9 requirements. The pack preview candidate has passing regression/probe evidence; independent acceptance is **ACCEPT_FOR_INTEGRATION; all three findings resolved (review `7cf97921a5052faa32c669b154e5576682d50848ffe51c1596122876edb9f77f`)**.
 
 The [source41 report](docs/DECKCHEK-CONTINUATION-41.md) identifies code `a0c116cbdbfa1bfb940a53d24332453dbe3e02a9`, tree `751ba0df2acde7e05a37d25927ef013543ffdace`, and its completed local qualification: **1,975/0/1** across 162 test files, all 11 static/performance/syntax gates, and source-bound carry of the prior bounded 45/45 native proof. All 1,480 source hashes/tree matched before/after every executed gate. Source39's complete primary/platform/nightly checks and source40's primary checks belong to their preceding exact trees. [Release readiness](docs/DECKCHEK-RELEASE-READINESS.md) records the remaining source41, hardware and distribution gates. Fleet remains OFF.

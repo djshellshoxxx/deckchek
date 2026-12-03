@@ -5,6 +5,7 @@
 //   - numbers: ONLY safe integers (|n| <= 2^53-1). Any other number is an error, so
 //     producers emit measured values as decimal strings ("0.123")
 //   - no whitespace; lone surrogates, undefined, functions, bigint, Date, Map ... are errors
+//   - own data properties only: no accessors, symbol keys, hidden object fields or extra array fields
 // Mirror of src-tauri/src/canonical.rs; both consume tests/fixtures/canonical-vectors.json.
 import { sha256Hex, toBytes } from './sha256.js';
 
@@ -46,17 +47,38 @@ function write(value, path, depth, seen) {
   seen.add(value);
   let out;
   if (Array.isArray(value)) {
+    // Snapshot descriptors, never live property reads: inherited indices are still holes,
+    // and a getter must not run or mutate other evidence while it is being hashed.
+    const own = Object.getOwnPropertyDescriptors(value);
+    const length = own.length.value;
+    for (const key of Reflect.ownKeys(own)) {
+      if (key === 'length') continue; // the sole structural (non-JSON) array property
+      if (typeof key !== 'string') throw new CanonicalJsonError('symbol-keyed property is not JSON', path);
+      const index = Number(key);
+      if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key) {
+        throw new CanonicalJsonError('extra array property is not JSON', `${path}[${key}]`);
+      }
+      if (!Object.hasOwn(own[key], 'value')) throw new CanonicalJsonError('accessor property is not JSON', `${path}[${key}]`);
+      // A non-enumerable index still has an array position; its value is not omitted.
+    }
     const parts = [];
-    for (let i = 0; i < value.length; i++) {
-      if (!(i in value)) throw new CanonicalJsonError('sparse array', `${path}[${i}]`);
-      parts.push(write(value[i], `${path}[${i}]`, depth + 1, seen));
+    for (let i = 0; i < length; i++) {
+      if (!Object.hasOwn(own, i)) throw new CanonicalJsonError('sparse array', `${path}[${i}]`);
+      parts.push(write(own[i].value, `${path}[${i}]`, depth + 1, seen));
     }
     out = `[${parts.join(',')}]`;
   } else {
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) throw new CanonicalJsonError('only plain objects are allowed', path);
-    const keys = Object.keys(value).sort(); // default sort compares UTF-16 code units
-    out = `{${keys.map(k => `${str(k, `${path}.${k}`)}:${write(value[k], `${path}.${k}`, depth + 1, seen)}`).join(',')}}`;
+    const own = Object.getOwnPropertyDescriptors(value);
+    const keys = Reflect.ownKeys(own);
+    for (const key of keys) {
+      if (typeof key !== 'string') throw new CanonicalJsonError('symbol-keyed property is not JSON', path);
+      if (!Object.hasOwn(own[key], 'value')) throw new CanonicalJsonError('accessor property is not JSON', `${path}.${key}`);
+      if (!own[key].enumerable) throw new CanonicalJsonError('non-enumerable property is not JSON', `${path}.${key}`);
+    }
+    keys.sort(); // default sort compares UTF-16 code units
+    out = `{${keys.map(k => `${str(k, `${path}.${k}`)}:${write(own[k].value, `${path}.${k}`, depth + 1, seen)}`).join(',')}}`;
   }
   seen.delete(value);
   return out;

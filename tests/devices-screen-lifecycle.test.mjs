@@ -71,7 +71,7 @@ test('leaving Devices while the library loads prevents a second refresh and late
   const library = ensureLibrary({ force: true });
   const showing = f.show();
   f.hide(); inspector('Current measurement');
-  loading.resolve({ ok: true, json: async () => ({ profiles: [] }) });
+  loading.resolve({ ok: true, json: async () => ({ schemaVersion: 1, profiles: [] }) });
   await library; await showing;
   assertInspector('Current measurement');
   assert.deepEqual(f.reads, { assets: 1, results: 1 }, 'only the shared library load refreshes; the retired show must not start another read');

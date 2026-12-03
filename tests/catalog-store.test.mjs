@@ -191,7 +191,7 @@ test('malformed support rows and failing storage reads cannot be erased by suppo
   await assert.rejects(store.upsert('setup', supportFixture.setup), /Storage permission denied/);
 });
 
-test('older catalogs acquire the support bucket without disturbing existing data or unrelated fallback behavior', async () => {
+test('older catalogs acquire the support bucket without disturbing existing data, while corrupt catalog reads reject', async () => {
   const { storage } = supportStore(); const state = JSON.parse(storage.getItem('deckchek.catalog.v1'));
   delete state.catalog.supportConfiguration; state.catalog.setup = []; state.catalog.legacyCatalog = { untouched: true };
   storage.setItem('deckchek.catalog.v1', JSON.stringify(state));
@@ -202,7 +202,7 @@ test('older catalogs acquire the support bucket without disturbing existing data
   assert.deepEqual(after.catalog.legacyCatalog, state.catalog.legacyCatalog); assert.deepEqual(after.otherLegacyData, state.otherLegacyData);
   await store.remove('supportConfiguration', 'support-new'); assert.deepEqual(await store.list('supportConfiguration'), []);
   storage.setItem('deckchek.catalog.v1', '{bad');
-  assert.deepEqual(await store.list('venue'), [], 'unrelated catalog reads keep their prior fallback semantics');
+  await assert.rejects(store.list('venue'), /invalid JSON/, 'ordinary Equipment reads must disclose unreadable storage');
 });
 
 test('support correction: browser rejects a changed asset carrying its old settings snapshot and allows deliberate unlinking', async () => {

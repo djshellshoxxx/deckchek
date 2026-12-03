@@ -40,11 +40,12 @@ export function loadState(storage) {
 }
 
 export function saveState(storage, state) {
-  try { storage?.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* quota/private mode */ }
+  if (typeof storage?.setItem !== 'function') throw new Error('Catalog storage is unavailable for writing.');
+  storage.setItem(STORE_KEY, JSON.stringify(state));
 }
 
-// Archive access is intentionally strict and lazy. Ordinary CRUD keeps its
-// existing fallback behavior; the archive validates the complete saved state.
+// Archive access is intentionally strict and lazy; the archive additionally
+// validates the complete saved graph before staging a replacement.
 export function readCatalogArchiveSnapshot(storage) {
   const target = storage === undefined ? globalThis.localStorage : storage;
   if (typeof target?.getItem !== 'function') throw new Error('Catalog storage is unavailable.');
@@ -64,15 +65,28 @@ export function readCatalogArchiveSnapshot(storage) {
 
 const objectRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// The support editor must never turn corrupt or unavailable storage into a successful empty save.
-// Keep the older fallback semantics for unrelated catalog callers.
-function loadSupportState(storage) {
+// Every writer shares this catalog key, including startup profile synchronization.
+// Only a genuinely absent key is a new catalog; unreadable state must stay untouched.
+// Unrelated read-only consumers retain loadState's compatibility fallback.
+function loadCatalogState(storage) {
   if (typeof storage?.getItem !== 'function') throw new Error('Catalog storage is unavailable.');
   const raw = storage.getItem(STORE_KEY);
   if (raw === null) return emptyState();
+  if (typeof raw !== 'string') throw new Error('Catalog storage returned an invalid saved value.');
   let parsed;
   try { parsed = JSON.parse(raw); } catch { throw new Error('Catalog storage contains invalid JSON; existing data was kept.'); }
   if (!objectRecord(parsed) || !objectRecord(parsed.catalog)) throw new Error('Catalog storage has an invalid catalog; existing data was kept.');
+  // These five collections exist in the original browser format. Later optional
+  // buckets (such as support descriptions) are filled below without losing legacy metadata.
+  for (const entity of ['manufacturer', 'product', 'asset', 'setup', 'venue']) {
+    if (!Object.hasOwn(parsed.catalog, entity)) throw new Error(`Catalog storage is missing ${entity} records; existing data was kept.`);
+  }
+  const base = emptyState();
+  for (const [key, expected] of Object.entries(base)) {
+    if (key === 'catalog' || !Object.hasOwn(parsed, key)) continue;
+    const valid = Array.isArray(expected) ? Array.isArray(parsed[key]) : objectRecord(parsed[key]);
+    if (!valid) throw new Error(`Catalog storage has invalid ${key}; existing data was kept.`);
+  }
   for (const [entity, records] of Object.entries(parsed.catalog)) {
     if (!ENTITIES.includes(entity)) continue; // preserve unknown legacy catalog buckets
     const ids = new Set();
@@ -91,7 +105,6 @@ function loadSupportState(storage) {
       if (entity === 'setup' && row.supportConfigurationId != null && typeof row.supportConfigurationId !== 'string') throw new Error('Catalog storage has an invalid setup support assignment.');
     }
   }
-  const base = emptyState();
   return { ...base, ...parsed, catalog: { ...base.catalog, ...parsed.catalog } };
 }
 
@@ -383,9 +396,9 @@ export function wizardManagesGear() { return isEnabled('setupWizard') && !wizard
 const nativeInvoke = () => globalThis.window?.__TAURI__?.core?.invoke ?? globalThis.__TAURI__?.core?.invoke ?? null;
 
 export function createCatalogStore({ invoke = nativeInvoke(), storage = globalThis.localStorage } = {}) {
-  const mutate = fn => { const s = loadState(storage); const out = fn(s); saveState(storage, s); return out; };
+  const mutate = fn => { const s = loadCatalogState(storage); const out = fn(s); saveState(storage, s); return out; };
   const mutateSupport = fn => {
-    const state = loadSupportState(storage);
+    const state = loadCatalogState(storage);
     if (typeof storage?.setItem !== 'function') throw new Error('Catalog storage is unavailable for writing.');
     const out = fn(state);
     storage.setItem(STORE_KEY, JSON.stringify(state));
@@ -413,10 +426,10 @@ export function createCatalogStore({ invoke = nativeInvoke(), storage = globalTh
       assertEntity(entity);
       if (entity === 'supportConfiguration') {
         if (invoke) return structuredClone(await invoke('catalog_list', { entity, filter: structuredClone(filter ?? null) }));
-        return structuredClone(filterRecords(entity, loadSupportState(storage).catalog[entity], filter));
+        return structuredClone(filterRecords(entity, loadCatalogState(storage).catalog[entity], filter));
       }
       if (invoke) return invoke('catalog_list', { entity, filter: filter ?? null });
-      const rows = filterRecords(entity, loadState(storage).catalog[entity], filter).filter(r => !r.isDeleted);
+      const rows = filterRecords(entity, loadCatalogState(storage).catalog[entity], filter).filter(r => !r.isDeleted);
       return rows.map(r => ({ ...r }));
     },
     async upsert(entity, record) {
@@ -425,7 +438,7 @@ export function createCatalogStore({ invoke = nativeInvoke(), storage = globalTh
       if (entity === 'supportConfiguration' || entity === 'setup') {
         const draft = structuredClone(record);
         if (invoke) return structuredClone(await invoke('catalog_upsert', { entity, record: draft }));
-        const previous = entity === 'setup' ? loadState(storage).catalog.setup : null;
+        const previous = entity === 'setup' ? loadCatalogState(storage).catalog.setup : null;
         const supportWrite = entity === 'supportConfiguration' || Object.hasOwn(draft ?? {}, 'supportConfigurationId')
           || hasSavedSetupContext(draft)
           || (Array.isArray(previous) && previous.some(row => row?.id === draft?.id && hasSavedSetupContext(row)));
@@ -471,7 +484,7 @@ export function createCatalogStore({ invoke = nativeInvoke(), storage = globalTh
       const request = profileAssignmentRequest(input);
       if (invoke) return invoke('device_profile_assign', { request });
       const snapshot = readCatalogArchiveSnapshot(storage);
-      const state = loadSupportState({ getItem: () => snapshot.raw });
+      const state = loadCatalogState({ getItem: () => snapshot.raw });
       const result = assignDeviceProfileLocal(state, request);
       if (result.changed) snapshot.commit(JSON.stringify(state));
       return result;

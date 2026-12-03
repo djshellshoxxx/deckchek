@@ -87,7 +87,10 @@ export function createDevicesScreen(section) {
       <ul class="dev-grid" id="dev-grid" role="list" aria-label="Device library"></ul>`;
     alerts($('#dev-alerts'));
     if (!lib.ready) { $('#dev-grid').replaceWith(h('div', { class: 'empty', html: `<span class="spinner" aria-hidden="true"></span><h2>Loading your device library…</h2>` })); return; }
-    if (!lib.profiles.length) { $('#dev-grid').replaceWith(h('div', { class: 'empty', html: `${icon('devices', { size: 48 })}<h2>No device profiles found</h2><p>app/devices/index.json lists no profiles.</p>` })); return; }
+    if (!lib.profiles.length) {
+      const failed = lib.error || lib.problems.length;
+      $('#dev-grid').replaceWith(h('div', { class: 'empty', html: `${icon('devices', { size: 48 })}<h2>${failed ? 'No device profiles could be loaded' : 'No device profiles found'}</h2><p>${failed ? 'Retry the library load above. Your saved equipment has been kept.' : 'app/devices/index.json lists no profiles.'}</p>` })); return;
+    }
     const cats = ['all', ...new Set(lib.profiles.map(p => p.category))];
     const filter = $('#dev-filter');
     cats.forEach(c => {
@@ -147,9 +150,22 @@ export function createDevicesScreen(section) {
     if (!host) return;
     const items = [];
     if (lib.error) items.push(['fail', 'Device library could not load', lib.error]);
-    if (lib.syncError) items.push(['warn', 'Devices are not saved to the database', `Sync failed: ${lib.syncError}. Tests can run but results cannot be saved until this is fixed.`]);
+    if (lib.syncError) items.push(lib.problems.length
+      ? ['warn', 'Device library is incomplete', lib.syncError]
+      : ['warn', 'Devices are not saved to the database', `Sync failed: ${lib.syncError}. Tests can run but results cannot be saved until this is fixed.`]);
     for (const p of lib.problems || []) items.push(['warn', `Profile “${p.id}” was skipped`, p.errors.slice(0, 3).join('; ')]);
     host.replaceChildren(...items.map(([s, t, d]) => h('div', { class: `banner banner-${s}`, role: s === 'fail' ? 'alert' : 'status', html: `${chip(s)}<div class="banner-text"><strong>${esc(t)}</strong><span>${esc(d)}</span></div>` })));
+    if (lib.error || lib.syncError || lib.problems.length) {
+      const retry = h('button', { type: 'button', class: 'btn btn-secondary btn-sm', id: 'dev-library-retry', text: lib.loading ? 'Retrying…' : 'Retry library load', disabled: lib.loading });
+      retry.addEventListener('click', () => {
+        if (!retry.isConnected || section.hidden || lib.loading) return;
+        retry.disabled = true; retry.textContent = 'Retrying…';
+        // The shared load owns completion; its devices event refreshes whichever
+        // view is still current, without reopening this button's former detail.
+        ensureLibrary({ force: true });
+      });
+      host.append(retry);
+    }
   }
 
   function openDevice(id, { focus = true } = {}) {
@@ -175,6 +191,7 @@ export function createDevicesScreen(section) {
           <p class="dev-head-tags"><span class="dev-cat">${esc(CATEGORY_LABELS[p.category] || p.category)}</span>${(p.aliases || []).length ? `<span class="muted small">also: ${esc(p.aliases.join(', '))}</span>` : ''}${spec.hasUnverified ? `<span class="badge badge-unverified">${icon('warn', { size: 12 })}${spec.unverified} UNVERIFIED SPEC${spec.unverified === 1 ? '' : 'S'}</span>` : '<span class="badge badge-verified">SPECS CONFIRMED</span>'}${spec.midiLearn ? '<span class="badge">MIDI LEARN MODE</span>' : ''}</p></div></div>
         <div class="head-actions dev-unit-bar" id="dev-unit-bar"></div>
       </header>
+      <div class="dev-alerts" id="dev-alerts"></div>
       ${p.identityNotes ? `<aside class="dev-identity" aria-label="Identity note">${icon('alert', { size: 22 })}<div><strong>Check your unit's identity</strong><p>${esc(p.identityNotes)}</p></div></aside>` : ''}
       <section class="card dev-summary" aria-label="Progress for this unit">
         <div class="dev-summary-text"><p>${esc(p.summary)}</p></div>
@@ -193,6 +210,7 @@ export function createDevicesScreen(section) {
       </div>
       <section class="card" aria-labelledby="dev-specs-title"><div class="card-head"><h2 class="card-title" id="dev-specs-title">Specifications</h2><span class="muted small">${spec.confirmed} confirmed · ${spec.unverified} unverified</span></div><div id="dev-specs"></div></section>
       <section class="card" aria-labelledby="dev-midi-title"><div class="card-head"><h2 class="card-title" id="dev-midi-title">MIDI map</h2><span class="muted small" id="dev-midi-sub"></span></div><div id="dev-midi"></div></section>`;
+    alerts($('#dev-alerts'));
     $('#dev-back').addEventListener('click', () => { st.view = 'grid'; render(); $('h1')?.focus(); });
     unitBar(p, units, unit);
     plan(p, unit, latest);

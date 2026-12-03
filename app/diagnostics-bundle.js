@@ -125,25 +125,29 @@ const UNIX_PREV = '"\'=([{,;:';
 const PATH_WRAPPERS = new Map([['"', '"'], ["'", "'"], ['(', ')'], ['[', ']'], ['{', '}']]);
 // Controls and explicit BOM align this new-only boundary with Rust's whitespace set.
 const endsDelimitedSegment = c => endsSegment(c) || isCtl(c) || c === '\ufeff';
+// Horizontal Unicode space separators only; tabs, line separators and BOM remain
+// boundaries. Keep this explicit set in sync with Rust's is_profile_space.
+const isProfileSpace = c => /^[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]$/u.test(c);
 
 // For widening, treat an adjacent, closed, non-nested wrapper as a path boundary. Bare strings
 // (including redactValue's strings before JSON serialization) retain the token rule.
-// Allow ASCII spaces and known placeholder atoms, since literals/emails run first.
+// Allow horizontal spaces in the profile component and known placeholder atoms,
+// since literals/emails run first. Child-path lookahead keeps its existing limits.
 function delimitedProfileEnd(t, start, prefixEnd, tokenEnd) {
-  if (t[tokenEnd] !== ' ' && !placeholderAt(t, tokenEnd)) return tokenEnd;
+  if (!isProfileSpace(t[tokenEnd]) && !placeholderAt(t, tokenEnd)) return tokenEnd;
   const close = PATH_WRAPPERS.get(t[start - 1]);
   if (!close) return tokenEnd;
   let k = prefixEnd, hasSpace = false;
   while (k < t.length) {
     const n = placeholderAt(t, k);
     if (n) { k += n; continue; }
-    if (t[k] === ' ') {
+    if (isProfileSpace(t[k])) {
       if (k === prefixEnd) return tokenEnd;
       hasSpace = true;
     } else if (endsDelimitedSegment(t[k])) break;
     k++;
   }
-  if (!hasSpace || k === prefixEnd || t[k - 1] === ' ' || (t[k] !== close && !isSep(t[k]))) return tokenEnd;
+  if (!hasSpace || k === prefixEnd || isProfileSpace(t[k - 1]) || (t[k] !== close && !isSep(t[k]))) return tokenEnd;
   // Verify the close even after a child-path separator. Another delimiter/control
   // stops this lookahead, so malformed wrappers cannot rescan an entire suffix.
   let q = k;

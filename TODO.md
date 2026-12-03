@@ -1,5 +1,25 @@
 # DeckChek build queue
 
+## Current queue — 2 December 2026
+
+Use the [current engineering handoff](docs/DECKCHEK-CONTINUATION-HANDOFF.md#current-engineering-cycle--2-december-2026)
+and live PR/Actions state. The reviewed recovery stack is consolidated in
+`integration/deckchek-recovery-20261202`, with catalog completeness protection
+#132, certificate signing ownership #118 and a shared-host CDL consent correction. Finish its exact-source
+qualification and ordinary integration before creating another overlapping stack.
+
+The same [PR #162](https://github.com/djshellshoxxx/deckchek/pull/162) also contains
+reviewed follow-up work for canonical JSON #83, verification comparison #98,
+identity-recovery policy #150, certificate history #149, Equipment storage #94
+and a bounded diagnostics #69 improvement. The Equipment reference repair now
+has independent acceptance; all exact-head hosted gates must be checked in that PR.
+
+Next implementation priorities are native signing-key rotation #95 and automatic
+backup settings/calibration coverage #85. The reserved later
+Pre-gig deletion/association slice #87, historical numerical #72, diagnostics #69,
+physical qualification and distribution gates remain open. Fleet stays off.
+The checkpoint branches and historical failures below remain preserved.
+
 ## Current acquisition and Fleet diagnostic continuation — 20 November 2026
 
 The [acquisition continuation](docs/engineering/CDJ04_ACQUISITION_CONTINUATION_2026-11-20.md) is published as draft #67, fixed at

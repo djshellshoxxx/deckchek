@@ -114,7 +114,7 @@ export function installServiceDom(t) {
   const globals = {
     document, Node: Element, CSS: { escape: value => String(value) },
     localStorage: { getItem: key => records.get(key) ?? null, setItem: (key, value) => records.set(key, String(value)) },
-    fetch: async () => ({ ok: true, json: async () => ({ profiles: [] }) }),
+    fetch: async () => ({ ok: true, json: async () => ({ schemaVersion: 1, profiles: [] }) }),
     window: {},
   };
   const previous = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
